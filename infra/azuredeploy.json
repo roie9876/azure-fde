@@ -1,0 +1,577 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.44.1.10279",
+      "templateHash": "10197337344976124269"
+    }
+  },
+  "parameters": {
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Region for the new Foundry account, project and Linux web app. Choose a region with quota for the selected model and App Service B1."
+      }
+    },
+    "model": {
+      "type": "string",
+      "defaultValue": "gpt-5.4-mini",
+      "allowedValues": [
+        "gpt-5.4-mini",
+        "gpt-6.3-astra"
+      ],
+      "metadata": {
+        "description": "OpenAI model to deploy in Microsoft Foundry. Access and Global Standard quota vary by subscription and region."
+      }
+    },
+    "modelCapacity": {
+      "type": "int",
+      "defaultValue": 50,
+      "minValue": 1,
+      "maxValue": 1000,
+      "metadata": {
+        "description": "Global Standard model capacity units to allocate from your regional quota. Inference is billed by use."
+      }
+    },
+    "dailyTurns": {
+      "type": "int",
+      "defaultValue": 10,
+      "minValue": 1,
+      "maxValue": 100,
+      "metadata": {
+        "description": "Public HTTPS site without sign-in: anyone can consume these shared attempts per UTC day, including rejected questions. This is not a spending cap."
+      }
+    }
+  },
+  "variables": {
+    "versions": {
+      "gpt-5.4-mini": "2026-03-17",
+      "gpt-6.3-astra": "2026-12-11"
+    },
+    "suffix": "[uniqueString(resourceGroup().id, 'azure-fde')]",
+    "siteName": "[format('fde-{0}', variables('suffix'))]",
+    "identityName": "[format('id-fde-{0}', variables('suffix'))]",
+    "tags": {
+      "application": "azure-fde"
+    },
+    "packageUri": "https://raw.githubusercontent.com/roie9876/azure-fde/main/infra/fde.zip"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.CognitiveServices/accounts",
+      "apiVersion": "2026-11-01",
+      "name": "[format('ai-fde-{0}', variables('suffix'))]",
+      "kind": "AIServices",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]",
+      "sku": {
+        "name": "S0"
+      },
+      "identity": {
+        "type": "SystemAssigned"
+      },
+      "properties": {
+        "allowProjectManagement": true,
+        "customSubDomainName": "[format('ai-fde-{0}', variables('suffix'))]",
+        "disableLocalAuth": true,
+        "publicNetworkAccess": "Enabled"
+      }
+    },
+    {
+      "type": "Microsoft.CognitiveServices/accounts/projects",
+      "apiVersion": "2026-11-01",
+      "name": "[format('{0}/{1}', format('ai-fde-{0}', variables('suffix')), 'azure-fde')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]",
+      "identity": {
+        "type": "SystemAssigned"
+      },
+      "properties": {
+        "displayName": "Azure FDE"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.CognitiveServices/accounts', format('ai-fde-{0}', variables('suffix')))]"
+      ]
+    },
+    {
+      "type": "Microsoft.CognitiveServices/accounts/deployments",
+      "apiVersion": "2025-06-01",
+      "name": "[format('{0}/{1}', format('ai-fde-{0}', variables('suffix')), parameters('model'))]",
+      "sku": {
+        "name": "GlobalStandard",
+        "capacity": "[parameters('modelCapacity')]"
+      },
+      "properties": {
+        "model": {
+          "format": "OpenAI",
+          "name": "[parameters('model')]",
+          "version": "[variables('versions')[parameters('model')]]"
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.CognitiveServices/accounts', format('ai-fde-{0}', variables('suffix')))]",
+        "[resourceId('Microsoft.CognitiveServices/accounts/projects', format('ai-fde-{0}', variables('suffix')), 'azure-fde')]"
+      ]
+    },
+    {
+      "type": "Microsoft.Web/sites/extensions",
+      "apiVersion": "2022-09-01",
+      "name": "[format('{0}/{1}', variables('siteName'), 'onedeploy')]",
+      "properties": {
+        "type": "zip",
+        "packageUri": "[variables('packageUri')]"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', format('web-{0}', variables('suffix')))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('identity-{0}', variables('suffix'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "managedIdentityName": {
+            "value": "[variables('identityName')]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "tags": {
+            "value": "[variables('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "6480291443898841678"
+            }
+          },
+          "parameters": {
+            "managedIdentityName": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "object"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+              "apiVersion": "2024-11-30",
+              "name": "[parameters('managedIdentityName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]"
+            }
+          ],
+          "outputs": {
+            "identityId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('managedIdentityName'))]"
+            },
+            "clientId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('managedIdentityName')), '2024-11-30').clientId]"
+            },
+            "principalId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('managedIdentityName')), '2024-11-30').principalId]"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('inference-access-{0}', variables('suffix'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "modelAccount": {
+            "value": "[format('ai-fde-{0}', variables('suffix'))]"
+          },
+          "identityResourceId": {
+            "value": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('identityName'))]"
+          },
+          "principalId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', format('identity-{0}', variables('suffix'))), '2025-04-01').outputs.principalId.value]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "10147963963579605588"
+            }
+          },
+          "parameters": {
+            "modelAccount": {
+              "type": "string"
+            },
+            "identityResourceId": {
+              "type": "string"
+            },
+            "principalId": {
+              "type": "string"
+            }
+          },
+          "variables": {
+            "openAiUserRoleId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd')]"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.CognitiveServices/accounts', parameters('modelAccount'))]",
+              "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', parameters('modelAccount')), parameters('identityResourceId'), variables('openAiUserRoleId'))]",
+              "properties": {
+                "roleDefinitionId": "[variables('openAiUserRoleId')]",
+                "principalId": "[parameters('principalId')]",
+                "principalType": "ServicePrincipal"
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.CognitiveServices/accounts', format('ai-fde-{0}', variables('suffix')))]",
+        "[resourceId('Microsoft.Resources/deployments', format('identity-{0}', variables('suffix')))]",
+        "[resourceId('Microsoft.CognitiveServices/accounts/deployments', format('ai-fde-{0}', variables('suffix')), parameters('model'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('plan-{0}', variables('suffix'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "appServicePlanName": {
+            "value": "[format('asp-fde-{0}', variables('suffix'))]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "tags": {
+            "value": "[variables('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "4540886787620619221"
+            }
+          },
+          "parameters": {
+            "appServicePlanName": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "object"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Web/serverfarms",
+              "apiVersion": "2026-08-01",
+              "name": "[parameters('appServicePlanName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "linux",
+              "sku": {
+                "name": "B1",
+                "tier": "Basic",
+                "capacity": 1
+              },
+              "properties": {
+                "reserved": true
+              }
+            }
+          ],
+          "outputs": {
+            "appServicePlanId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Web/serverfarms', parameters('appServicePlanName'))]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', format('inference-access-{0}', variables('suffix')))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('web-{0}', variables('suffix'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "appServiceName": {
+            "value": "[variables('siteName')]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "tags": {
+            "value": "[variables('tags')]"
+          },
+          "appServicePlanId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', format('plan-{0}', variables('suffix'))), '2025-04-01').outputs.appServicePlanId.value]"
+          },
+          "identityId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', format('identity-{0}', variables('suffix'))), '2025-04-01').outputs.identityId.value]"
+          },
+          "identityClientId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', format('identity-{0}', variables('suffix'))), '2025-04-01').outputs.clientId.value]"
+          },
+          "modelAccount": {
+            "value": "[format('ai-fde-{0}', variables('suffix'))]"
+          },
+          "modelDeployment": {
+            "value": "[parameters('model')]"
+          },
+          "dailyTurns": {
+            "value": "[parameters('dailyTurns')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "9931352075381825343"
+            }
+          },
+          "parameters": {
+            "appServiceName": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "object"
+            },
+            "appServicePlanId": {
+              "type": "string"
+            },
+            "identityId": {
+              "type": "string"
+            },
+            "identityClientId": {
+              "type": "string"
+            },
+            "modelAccount": {
+              "type": "string"
+            },
+            "modelDeployment": {
+              "type": "string",
+              "defaultValue": "gpt-6.3-astra"
+            },
+            "dailyTurns": {
+              "type": "int",
+              "defaultValue": 10,
+              "minValue": 1,
+              "maxValue": 100
+            },
+            "unlimitedDailyTurns": {
+              "type": "bool",
+              "defaultValue": false
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Web/sites",
+              "apiVersion": "2026-08-01",
+              "name": "[parameters('appServiceName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "app,linux",
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[format('{0}', parameters('identityId'))]": {}
+                }
+              },
+              "properties": {
+                "serverFarmId": "[parameters('appServicePlanId')]",
+                "publicNetworkAccess": "Enabled",
+                "httpsOnly": true,
+                "clientAffinityEnabled": false,
+                "siteConfig": {
+                  "linuxFxVersion": "PYTHON|3.12",
+                  "alwaysOn": true,
+                  "http20Enabled": true,
+                  "remoteDebuggingEnabled": false,
+                  "healthCheckPath": "/healthz",
+                  "minTlsVersion": "1.2",
+                  "scmMinTlsVersion": "1.2",
+                  "ftpsState": "Disabled",
+                  "httpLoggingEnabled": false,
+                  "detailedErrorLoggingEnabled": false,
+                  "requestTracingEnabled": false,
+                  "appCommandLine": "python -m uvicorn research.app_service:create_app --factory --host 0.0.0.0 --port 8000 --workers 1 --no-access-log",
+                  "appSettings": [
+                    {
+                      "name": "SCM_DO_BUILD_DURING_DEPLOYMENT",
+                      "value": "true"
+                    },
+                    {
+                      "name": "ENABLE_ORYX_BUILD",
+                      "value": "true"
+                    },
+                    {
+                      "name": "ORYX_DISABLE_COMPRESSION",
+                      "value": "true"
+                    },
+                    {
+                      "name": "WEBSITES_CONTAINER_START_TIME_LIMIT",
+                      "value": "1800"
+                    },
+                    {
+                      "name": "WEBSITES_ENABLE_APP_SERVICE_STORAGE",
+                      "value": "true"
+                    },
+                    {
+                      "name": "FDE_AUTH_MODE",
+                      "value": "public"
+                    },
+                    {
+                      "name": "FDE_PUBLIC_DAILY_TURNS",
+                      "value": "[string(parameters('dailyTurns'))]"
+                    },
+                    {
+                      "name": "FDE_PUBLIC_UNLIMITED",
+                      "value": "[if(parameters('unlimitedDailyTurns'), '1', '0')]"
+                    },
+                    {
+                      "name": "FDE_ACCOUNT",
+                      "value": "[parameters('modelAccount')]"
+                    },
+                    {
+                      "name": "FDE_DEPLOYMENT",
+                      "value": "[parameters('modelDeployment')]"
+                    },
+                    {
+                      "name": "FDE_SCOPES",
+                      "value": "chat"
+                    },
+                    {
+                      "name": "FDE_MANAGED_IDENTITY",
+                      "value": "1"
+                    },
+                    {
+                      "name": "FDE_IDENTITY_CLIENT_ID",
+                      "value": "[parameters('identityClientId')]"
+                    },
+                    {
+                      "name": "FDE_RUN_LIVE",
+                      "value": "1"
+                    },
+                    {
+                      "name": "OTEL_SDK_DISABLED",
+                      "value": "true"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+              "apiVersion": "2024-04-01",
+              "name": "[format('{0}/{1}', parameters('appServiceName'), 'scm')]",
+              "properties": {
+                "allow": false
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Web/sites', parameters('appServiceName'))]",
+                "[resourceId('Microsoft.Web/sites/basicPublishingCredentialsPolicies', parameters('appServiceName'), 'ftp')]"
+              ]
+            },
+            {
+              "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+              "apiVersion": "2024-04-01",
+              "name": "[format('{0}/{1}', parameters('appServiceName'), 'ftp')]",
+              "properties": {
+                "allow": false
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Web/sites', parameters('appServiceName'))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "appServiceId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Web/sites', parameters('appServiceName'))]"
+            },
+            "defaultHostName": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Web/sites', parameters('appServiceName')), '2026-08-01').defaultHostName]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.CognitiveServices/accounts', format('ai-fde-{0}', variables('suffix')))]",
+        "[resourceId('Microsoft.Resources/deployments', format('identity-{0}', variables('suffix')))]",
+        "[resourceId('Microsoft.CognitiveServices/accounts/deployments', format('ai-fde-{0}', variables('suffix')), parameters('model'))]",
+        "[resourceId('Microsoft.Resources/deployments', format('plan-{0}', variables('suffix')))]"
+      ]
+    }
+  ],
+  "outputs": {
+    "appUrl": {
+      "type": "string",
+      "metadata": {
+        "description": "Open the public FDE agent after the Python worker starts."
+      },
+      "value": "[format('https://{0}', reference(resourceId('Microsoft.Resources/deployments', format('web-{0}', variables('suffix'))), '2025-04-01').outputs.defaultHostName.value)]"
+    },
+    "foundryProjectId": {
+      "type": "string",
+      "value": "[resourceId('Microsoft.CognitiveServices/accounts/projects', format('ai-fde-{0}', variables('suffix')), 'azure-fde')]"
+    },
+    "modelDeployment": {
+      "type": "string",
+      "value": "[parameters('model')]"
+    }
+  }
+}

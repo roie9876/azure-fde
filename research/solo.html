@@ -1,0 +1,1433 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Azure FDE</title>
+<script>
+  (() => {
+    const param = new URLSearchParams(window.location.search).get("scoutTheme");
+    const theme =
+      param || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.documentElement.setAttribute("data-theme", theme);
+  })();
+  const savedTheme = localStorage.getItem('fde-theme');
+  if (!new URLSearchParams(location.search).has('scoutTheme') && ['light','dark'].includes(savedTheme)) {
+    document.documentElement.dataset.theme = savedTheme;
+  }
+</script>
+<style>
+:root {
+  color-scheme: light;
+  --cp-bg: #f7f4ef;
+  --cp-bg-elevated: #fcfbf8;
+  --cp-surface: #ffffff;
+  --cp-surface-soft: #f5f5f5;
+  --cp-border: #dedede;
+  --cp-border-strong: #919191;
+  --cp-text: #242424;
+  --cp-text-muted: #5c5c5c;
+  --cp-text-soft: #6f6f6f;
+  --cp-accent: #b11f4b;
+  --cp-accent-hover: #9a1a41;
+  --cp-accent-soft: rgba(177, 31, 75, 0.08);
+  --cp-accent-fg: #ffffff;
+  --cp-success: #16a34a;
+  --cp-danger: #dc2626;
+  --cp-warning: #f59e0b;
+  --cp-link: #0078d4;
+  --cp-shadow: 0 18px 48px rgba(0, 0, 0, 0.12);
+  --cp-overlay: rgba(255, 255, 255, 0.8);
+  --cp-panel: rgba(255, 255, 255, 0.86);
+  --cp-panel-strong: rgba(255, 255, 255, 0.96);
+  --cp-sheen: rgba(255, 255, 255, 0.55);
+  --cp-highlight: rgba(177, 31, 75, 0.12);
+}
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --cp-bg: #3d3b3a;
+  --cp-bg-elevated: #343231;
+  --cp-surface: #292929;
+  --cp-surface-soft: #2e2e2e;
+  --cp-border: #474747;
+  --cp-border-strong: #5f5f5f;
+  --cp-text: #dedede;
+  --cp-text-muted: #919191;
+  --cp-text-soft: #b0b0b0;
+  --cp-accent: #fd8ea1;
+  --cp-accent-hover: #fb7b91;
+  --cp-accent-soft: rgba(253, 142, 161, 0.14);
+  --cp-accent-fg: #1a1a1a;
+  --cp-success: #4ade80;
+  --cp-danger: #f87171;
+  --cp-warning: #fbbf24;
+  --cp-link: #4da6ff;
+  --cp-shadow: 0 18px 48px rgba(0, 0, 0, 0.32);
+  --cp-overlay: rgba(41, 41, 41, 0.88);
+  --cp-panel: rgba(41, 41, 41, 0.72);
+  --cp-panel-strong: rgba(41, 41, 41, 0.96);
+  --cp-sheen: rgba(255, 255, 255, 0.04);
+  --cp-highlight: rgba(253, 142, 161, 0.12);
+}
+:root {
+  --cp-shell:var(--cp-link); --cp-shell-text:var(--cp-accent-fg);
+  --cp-action:color-mix(in srgb,var(--cp-link) 85%,var(--cp-text));
+  --cp-selection:color-mix(in srgb,var(--cp-link) 11%,var(--cp-surface));
+  --cp-nav:color-mix(in srgb,var(--cp-surface-soft) 65%,var(--cp-surface));
+  --cp-data:color-mix(in srgb,var(--cp-success) 72%,var(--cp-text));
+  --cp-control:color-mix(in srgb,var(--cp-warning) 70%,var(--cp-text));
+}
+html[data-theme="dark"] { --cp-shell:color-mix(in srgb,var(--cp-surface) 80%,var(--cp-accent-fg)); --cp-shell-text:var(--cp-text) }
+* { box-sizing:border-box; letter-spacing:0; min-width:0 }
+[hidden] { display:none!important }
+body { margin:0; background:var(--cp-bg); color:var(--cp-text); font:14px/1.5 "Segoe UI",Aptos,Calibri,-apple-system,BlinkMacSystemFont,sans-serif }
+button,textarea,input { font:inherit; color:inherit; accent-color:var(--cp-action) }
+button,a,summary,label { cursor:pointer }
+button,.command { display:inline-flex; gap:8px; align-items:center; border:0; border-radius:4px; background:none; padding:7px 10px; text-align:left; text-decoration:none; color:var(--cp-action); font-weight:600 }
+button:hover:not(:disabled),.command:hover,button[aria-pressed=true] { background:var(--cp-selection) }
+button:disabled { opacity:.5; cursor:default }
+button.primary { background:var(--cp-link); color:var(--cp-accent-fg) }
+button.primary:hover:not(:disabled) { background:var(--cp-action) }
+button.icon { width:36px; height:36px; padding:0; justify-content:center; flex:none }
+svg { width:20px; height:20px; fill:currentColor; flex:none; vertical-align:middle }
+a { color:var(--cp-action) }
+:focus-visible { outline:2px solid var(--cp-action); outline-offset:2px }
+h1,h2,h3,p,blockquote,pre { margin:0; overflow-wrap:anywhere }
+h1 { font-size:26px; font-weight:600; text-align:center; line-height:1.25; margin-bottom:24px }
+h2 { font-size:18px; font-weight:600 }
+h3 { font-size:14px }
+small,.muted { font-size:13px; color:var(--cp-text-muted) }
+.row,label { display:flex; align-items:center; gap:8px }
+.grow { flex:1 }
+.wrap { flex-wrap:wrap }
+.truncate { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+#shell { height:100dvh; display:grid; grid-template-columns:auto 1fr; grid-template-rows:44px minmax(0,1fr) }
+#portal { grid-column:1/-1; background:var(--cp-shell); color:var(--cp-shell-text); gap:12px; padding:0 14px 0 0; white-space:nowrap }
+#portal button { color:inherit; width:44px; height:44px }
+#portal button:hover { background:var(--cp-sheen); color:var(--cp-text) }
+#portal strong { font-size:17px; font-weight:600 }
+#portal strong svg { width:24px; height:24px }
+#model { font-size:12px; max-width:220px }
+#nav { grid-row:2; width:248px; background:var(--cp-nav); border-right:1px solid var(--cp-border); display:flex; flex-direction:column; padding:8px; gap:6px }
+#nav h3 { color:var(--cp-text-muted); font-size:12px; padding:12px 10px 2px; font-weight:600 }
+#recent { flex:1; overflow:auto }
+#recent button { width:100%; gap:10px; color:var(--cp-text); font-weight:400; margin-bottom:2px }
+#recent button[aria-current=true] { background:var(--cp-selection); box-shadow:inset 3px 0 var(--cp-link); font-weight:600 }
+#recent small { display:block; font-weight:400; font-size:12px }
+#recent:empty::before { content:'No results yet'; display:block; font-size:13px; color:var(--cp-text-soft); padding:4px 10px }
+#nav .command { border-top:1px solid var(--cp-border); padding-top:12px }
+main { grid-column:2; grid-row:2; display:flex; flex-direction:column; background:var(--cp-surface) }
+header { padding:10px 20px; min-height:60px; border-bottom:1px solid var(--cp-border) }
+header small svg { width:16px; height:16px }
+#pane { flex:1; overflow:auto; min-height:0; padding:28px 32px 48px }
+#pane.blank { display:flex; background:linear-gradient(178deg,var(--cp-surface) 20%,var(--cp-selection) 160%) }
+#pane:not(.blank) { padding:0; display:flex; flex-direction:column }
+#timeline { flex:1; min-height:0; overflow:auto; padding:24px 32px 8px; scroll-padding-top:24px }
+#editor { width:min(100%,780px); margin:auto; padding:12px 0 7vh }
+#editor h1 svg { display:block; width:48px; height:48px; color:var(--cp-action); margin:auto auto 14px }
+#pane:not(.blank) #editor { width:min(880px,100% - 64px); flex:none; padding:8px 0 0; margin:0 auto }
+#pane:not(.blank) :is(#editor h1,#examples) { display:none }
+#pane:not(.blank) #question { min-height:44px; max-height:25vh }
+#pane:not(.blank) #billing { margin:6px 4px 10px }
+#composer { border:1px solid var(--cp-border-strong); border-radius:8px; background:var(--cp-surface); box-shadow:0 2px 5px var(--cp-highlight); padding:14px 16px 10px }
+#composer:focus-within { border-color:var(--cp-action); box-shadow:inset 0 -2px var(--cp-action) }
+textarea { display:block; width:100%; border:1px solid var(--cp-border); border-radius:4px; background:var(--cp-surface); resize:vertical; padding:12px }
+#question { border:0; padding:0; font-size:16px; min-height:86px; max-height:45vh; outline:none }
+textarea::placeholder { color:var(--cp-text-soft) }
+#controls { font-size:13px; margin-top:8px; gap:10px 18px }
+#web-notice { display:block; color:var(--cp-text-muted); margin-top:8px }
+input { margin:0; width:16px; height:16px; flex:none }
+#send { margin-left:auto }
+#billing { margin:10px 4px; display:flex; justify-content:space-between; gap:10px }
+#examples { margin-top:24px; align-items:baseline }
+#examples button { font-size:13px; font-weight:400; gap:6px; padding:6px 8px; border-bottom:1px solid var(--cp-border) }
+#examples svg { width:16px; height:16px }
+#result { max-width:880px; margin:auto; overflow-wrap:anywhere }
+#result.comparing { max-width:1320px }
+#panels { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); gap:28px }
+#copilot h2 { min-height:44px; margin-bottom:8px }
+#reference { min-height:200px; height:38vh; line-height:1.6; font-size:15px }
+#rating { border:0; padding:0; margin:18px 0 0 }
+#rating legend { padding:0; margin-bottom:8px; font-weight:600 }
+#rating button { font-size:13px; border:1px solid var(--cp-border); justify-content:center; flex:auto }
+#rating button[aria-pressed=true] { border-color:var(--cp-action) }
+#score { padding:10px; border-top:1px solid var(--cp-border); font-variant-numeric:tabular-nums }
+#score div { margin-top:6px; display:flex; justify-content:space-between }
+.question { margin-bottom:20px; align-items:flex-start }
+.prompt { padding:12px 16px; background:var(--cp-selection); border-radius:8px; white-space:pre-wrap; font-size:15px; flex:1 }
+.turn { border-bottom:1px solid var(--cp-border); padding-bottom:24px; margin-bottom:24px }
+.turn .row:not(.question) { margin-bottom:12px }
+.turn .question { margin-bottom:12px }
+.turn strong svg { color:var(--cp-action); margin-right:8px }
+#busy { padding:12px 0; font-variant-numeric:tabular-nums }
+#busy::before { content:''; flex:none; width:15px; height:15px; border-radius:50%; border:2px solid var(--cp-border); border-top-color:var(--cp-action); animation:spin .85s linear infinite }
+@keyframes spin { to { transform:rotate(360deg) } }
+@media (prefers-reduced-motion:reduce) { #busy::before { animation:none } }
+#stats { font-variant-numeric:tabular-nums; margin:24px 0 20px; padding:10px 0; border-block:1px solid var(--cp-border); gap:6px 16px }
+#status { padding:4px 0; margin-bottom:8px; gap:6px 10px; flex-wrap:wrap }
+#status h2 { flex:none }
+#status h2 svg { color:var(--cp-action); width:24px; height:24px }
+#verdict { color:var(--cp-text-muted); font-weight:600; font-size:13px; flex-basis:120px }
+#copy-actions { gap:4px; flex-wrap:wrap }
+#copy-actions button,#copy-activity { min-height:36px; padding:6px 8px; gap:6px; font-size:13px }
+#copy-actions button { min-width:118px; justify-content:center }
+#copy-actions svg,#copy-activity svg { width:18px; height:18px }
+#copy-activity { margin-top:6px }
+#manual-copy { width:min(620px,100% - 24px); background:var(--cp-surface); color:var(--cp-text);
+  border:1px solid var(--cp-border); border-radius:8px; box-shadow:var(--cp-shadow) }
+#manual-copy::backdrop { background:var(--cp-overlay) }
+#manual-copy textarea { height:min(52dvh,420px); margin-top:12px }
+#copy-feedback { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+#verdict[data-state=reviewed] { color:color-mix(in srgb,var(--cp-success) 65%,var(--cp-text)) }
+#verdict:is([data-state=incomplete],[data-state=revise],[data-state=error]) { color:var(--cp-accent) }
+.body { display:grid; gap:14px; align-content:start }
+.body p { white-space:pre-wrap }
+.topology { margin:6px 0 10px; border:1px solid var(--cp-border); background:var(--cp-surface); border-radius:8px; overflow:hidden }
+.topology figcaption { padding:8px 12px; border-bottom:1px solid var(--cp-border); color:var(--cp-action) }
+.topology figcaption strong { flex-basis:150px; color:var(--cp-text); overflow-wrap:anywhere }
+.chart-controls { gap:0; margin-left:auto }
+.chart-scene { overflow:auto; max-height:min(58dvh,580px); background:radial-gradient(var(--cp-border) 0.75px,transparent 0.9px) 0 0/16px 16px }
+.chart-scene>svg { display:block; margin:auto; fill:none; font-family:"Segoe UI",Arial,sans-serif }
+.chart-key { gap:6px 18px; padding:10px 14px; font-size:12px; color:var(--cp-text-muted); border-top:1px solid var(--cp-border) }
+.chart-key span { display:inline-flex; align-items:center; gap:6px }
+.chart-key span::before { content:''; width:20px; border-top:2px solid var(--cp-line) }
+.chart-key span:is([data-kind=control],[data-kind=blocked])::before { border-top-style:dashed }
+.chart-key [data-kind=vnet]::before { border:2px solid var(--cp-link); height:9px }
+.chart-key [data-kind=subnet]::before { border:1px dashed var(--cp-border-strong); height:9px }
+.topology details { padding:9px 14px; font-size:13px }
+.topology ol { padding-left:22px; margin:6px 0; overflow-wrap:anywhere }
+.topology>small { display:block; padding:12px }
+.chart-dialog { width:min(1680px,96vw); max-width:none; max-height:96dvh; padding:0; border:none; border-radius:8px; color:var(--cp-text); background:var(--cp-surface) }
+.chart-dialog::backdrop { background:color-mix(in srgb,var(--cp-text) 42%,transparent) }
+.chart-dialog .topology { margin:0 }
+.chart-dialog .chart-scene { max-height:calc(92dvh - 170px) }
+.prose { font-size:16px; line-height:1.6; overflow-wrap:anywhere }
+.prose h3 { font-size:17px; margin-top:6px }
+.prose :is(ul,ol) { padding-inline-start:24px; margin:0 }
+.prose :is(li+li,li>ul,li>ol,li>p+p) { margin-top:6px }
+.prose code { font:0.9em Consolas,"Courier New",Courier,monospace; padding:1px 4px; border-radius:3px; background:var(--cp-nav) }
+.prose .table-scroll { overflow:auto; max-width:100% }
+.prose table { width:100%; border-collapse:collapse; text-align:start; font-size:14px; font-variant-numeric:tabular-nums }
+.prose th,.prose td { padding:8px 10px; border-bottom:1px solid var(--cp-border); vertical-align:top; text-align:start; overflow-wrap:break-word }
+.prose th { background:var(--cp-nav) }
+.unverified { color:var(--cp-accent) }
+.decision { display:grid; gap:10px; font-size:16px; line-height:1.6 }
+.decision + .decision { padding-top:16px; border-top:1px solid var(--cp-border) }
+.decision h3 { font-size:15px; font-weight:600; color:var(--cp-text) }
+.decision details { border:0; padding:0; font-size:14px }
+.decision details p { margin-top:6px }
+.citation { font-weight:600; text-decoration:none; font-size:13px; margin-inline-start:6px }
+.citation:hover { text-decoration:underline }
+.costs { margin:4px 0; font-size:14px; display:grid; gap:6px }
+.costs table { width:100%; text-align:right; table-layout:fixed; border-collapse:collapse; font-variant-numeric:tabular-nums }
+.costs caption { text-align:left; font-weight:600; padding-bottom:6px }
+.costs th,.costs td { padding:8px; border-block:1px solid var(--cp-border) }
+.costs th:first-child { text-align:left }
+.costs thead { background:var(--cp-nav); color:var(--cp-text-muted); font-size:13px }
+.costs td:last-child { font-weight:600 }
+.costs .lower { color:var(--cp-action); background:var(--cp-selection) }
+.references h3 { font-weight:600; margin-bottom:4px }
+.references details { padding:10px 0; font-size:14px }
+.references summary { font-weight:500 }
+details { border-top:1px solid var(--cp-border); padding-top:12px }
+summary { font-weight:600; color:var(--cp-action) }
+blockquote,pre { margin-top:8px; padding:8px 12px; border-left:3px solid var(--cp-border-strong); background:var(--cp-nav); white-space:pre-wrap; font-size:13px }
+pre { font-family:Consolas,"Courier New",Courier,monospace; max-height:32vh; overflow:auto }
+#approval { border-left:3px solid var(--cp-action); padding:8px 16px; margin-top:18px }
+#error,#review-error { color:var(--cp-danger); overflow-wrap:anywhere }
+#error:not(:empty) { margin:16px 0 }
+#catalog { width:min(640px,100% - 24px); height:min(700px,100dvh - 32px); padding:0; border:1px solid var(--cp-border);
+  border-radius:8px; background:var(--cp-surface); color:var(--cp-text); box-shadow:var(--cp-shadow); overflow-wrap:anywhere }
+#catalog[open] { display:flex; flex-direction:column }
+#catalog::backdrop { background:color-mix(in srgb,var(--cp-accent-fg) 18%,var(--cp-text) 24%) }
+#catalog .heading { padding:14px 16px 6px; gap:4px }
+#catalog .heading h2 svg { color:var(--cp-action) }
+#catalog-nav { padding:0 16px; border-bottom:1px solid var(--cp-border); gap:12px }
+#catalog-nav button { padding:10px 4px; border-radius:0; color:var(--cp-text-muted); border-bottom:3px solid transparent }
+#catalog-nav button[aria-pressed=true] { border-color:var(--cp-action); color:var(--cp-action); background:none }
+#catalog-nav small { font-variant-numeric:tabular-nums; font-weight:400 }
+#catalog-info { padding:12px 20px; background:var(--cp-nav); border-bottom:1px solid var(--cp-border) }
+#catalog-info[data-state=warning] { color:var(--cp-accent) }
+#catalog-filter { margin:16px 20px 0; padding:7px 10px; border:1px solid var(--cp-border-strong); border-radius:4px; color:var(--cp-text-muted) }
+#catalog-filter:focus-within { outline:2px solid var(--cp-action); outline-offset:1px }
+#catalog-filter input { border:0; background:none; color:var(--cp-text); outline:none }
+#catalog-list { flex:1; min-height:0; overflow:auto; padding:2px 20px 18px; overscroll-behavior:contain }
+#catalog-list section,#catalog-list details { padding:14px 0; border:0; border-bottom:1px solid var(--cp-border) }
+#catalog-list p { margin-top:5px; color:var(--cp-text-muted) }
+#catalog-list small { display:block; margin-top:6px }
+#catalog-list code,#activity code { font:600 13px Consolas,"Courier New",Courier,monospace; color:var(--cp-action) }
+#catalog-list summary { color:var(--cp-text) }
+#catalog-list summary code { margin-right:12px }
+#catalog-list .default { color:var(--cp-action); font-weight:400 }
+#catalog-list .skill { width:100%; gap:16px; padding:14px 8px; border-bottom:1px solid var(--cp-border); color:var(--cp-text) }
+.skill .grow { display:grid; gap:4px }
+.skill .muted { font-weight:400 }
+.skill svg,#skill-meta { color:var(--cp-action) }
+#catalog[data-editing] :is(#catalog-nav,#catalog-info,#catalog-filter,#catalog-list,#refresh-catalog) { display:none }
+#skill-editor { display:flex; flex-direction:column; flex:1; min-height:0; margin-top:6px; border-top:1px solid var(--cp-border) }
+#skill-fields { flex:1; min-height:0; display:flex; flex-direction:column; overflow:auto; padding:12px 20px; gap:12px }
+#skill-fields h3 { font:600 16px/1.4 Consolas,"Courier New",monospace; color:var(--cp-action) }
+#skill-fields label { align-items:stretch; flex-direction:column; font-weight:600; gap:5px }
+#skill-fields textarea { font-weight:400; line-height:1.6; resize:none }
+#skill-fields textarea:read-only { background:var(--cp-nav) }
+#skill-instructions { flex:1; min-height:180px; font-size:15px }
+#skill-actions { padding:12px 20px; gap:6px; border-top:1px solid var(--cp-border) }
+#skill-status { flex-basis:100%; color:var(--cp-text-muted) }
+#skill-status[data-error=true] { color:var(--cp-danger) }
+#activity { margin:-6px 0 18px; padding:0; border-top:0; font-size:13px }
+#activity ol { padding-left:24px; margin:10px 0 0 }
+#activity li { padding:6px 4px; border-bottom:1px solid var(--cp-border) }
+#activity li::marker { color:var(--cp-text-muted); font-variant-numeric:tabular-nums }
+#activity li small { margin-left:12px }
+#activity details { border:0; padding-top:4px; overflow-wrap:anywhere }
+#activity details summary { font-weight:500; font-variant-numeric:tabular-nums }
+#activity dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 12px; margin:6px 0 }
+#activity dt { color:var(--cp-text-muted) }
+#activity dd { margin:0; white-space:pre-line }
+#scrim { display:none }
+@media(max-width:800px) {
+  #nav { position:fixed; inset:44px auto 0 0; width:min(86%,300px); z-index:3; box-shadow:var(--cp-shadow) }
+  #scrim { display:block; position:fixed; inset:44px 0 0; background:var(--cp-overlay); z-index:2 }
+  #pane { padding:20px 16px 40px }
+  #timeline { padding:16px 16px 4px; scroll-padding-top:16px }
+  #pane:not(.blank) #editor { width:calc(100% - 32px) }
+  header { padding:8px 12px; min-height:52px }
+  h1 { font-size:22px }
+  #portal { gap:6px; padding-right:8px }
+  #editor { padding-bottom:12px }
+  #controls { gap:12px }
+  #examples { margin-top:16px }
+}
+@media(max-width:540px) {
+  #model-icon, #count, #compare span { display:none }
+  #compare,#open-catalog { padding:6px }
+  header { gap:2px; flex-wrap:wrap }
+  header h2.grow { flex:1 0 auto; font-size:16px; white-space:nowrap }
+  header:has(#compare:not([hidden])) #open-catalog span,header small svg { display:none }
+  #catalog-nav { gap:6px; padding:0 10px; justify-content:space-between }
+  #catalog-nav button { gap:4px; font-size:13px }
+  #catalog-info,#catalog-list { padding-inline:14px }
+  #catalog-filter { margin-inline:14px }
+  #catalog-list summary code { display:inline-block }
+  #controls label:first-child { width:100% }
+  #billing { font-size:12px }
+  #composer { padding:12px }
+  #status { flex-wrap:wrap }
+  .prose table { font-size:13px }
+  .prose th,.prose td { padding:6px 5px }
+  .costs th,.costs td { padding:6px 3px }
+  .costs thead { font-size:12px }
+}
+@media(max-width:390px) {
+  header:has(#compare:not([hidden])) small { display:none }
+}
+@media(max-height:540px) {
+  #pane:not(.blank) { display:block; scroll-padding-top:12px }
+  #timeline { overflow:visible }
+}
+</style>
+</head>
+<body>
+<div id="shell">
+  <div id="portal" role="banner" class="row">
+    <button class="icon" id="menu" title="Conversations" aria-controls="nav" data-icon="menu"></button>
+    <strong class="row" data-icon="agent">Azure FDE</strong>
+    <span class="grow"></span><button class="icon" id="theme"></button>
+    <span id="model" class="truncate"></span><span data-icon="desktop" id="model-icon"></span>
+  </div>
+  <div id="scrim" hidden></div>
+  <aside id="nav" aria-label="Conversations">
+    <button id="new" data-icon="plus">New question</button>
+    <h3 class="row">This tab <span class="grow"></span><span id="total"></span></h3>
+    <nav id="recent" aria-label="Recent conversations"></nav>
+    <div id="score" hidden></div>
+    <a class="command" id="workspace-link" data-icon="arrow-left" href="/" hidden>Workspace</a>
+  </aside>
+  <main>
+    <header class="row">
+      <h2 class="grow">Conversation</h2>
+      <small class="row" data-icon="lock">Public only</small>
+      <button id="open-catalog" data-icon="wand-sparkles" aria-haspopup="dialog" aria-controls="catalog" title="Skills and MCP tools"><span>Skills &amp; MCP</span></button>
+      <button id="compare" data-icon="table-2" aria-pressed="false" aria-controls="copilot" title="Compare with GitHub Copilot" hidden><span>Compare</span></button>
+      <button class="icon" id="download-json" data-icon="json" title="Download raw JSON including manual comparison" hidden></button>
+      <button class="icon" id="remove" data-icon="trash-2" title="Remove result" hidden></button>
+      <button class="icon" id="again" data-icon="plus" title="New question" hidden></button>
+    </header>
+    <div id="pane" class="blank">
+      <div id="timeline" hidden>
+      <div id="result">
+        <div id="earlier"></div>
+        <div id="current-question" class="row question"><p id="prompt" class="prompt" dir="auto"></p>
+          <button id="copy-question" class="icon" data-icon="copy" title="Copy question"></button>
+          <button id="edit" class="icon" data-icon="pencil" title="Edit as a new question"></button>
+        </div>
+        <div id="busy" class="row" hidden><span class="grow" id="phase" role="status"></span><span id="time"></span><button id="stop" data-icon="square">Stop</button></div>
+        <div id="approval" class="body" hidden>
+          <h2>Independent review</h2><p id="review-cost"></p>
+          <div class="body" id="draft"></div>
+          <details><summary>Proposed review data</summary><pre id="packet"></pre></details>
+          <div class="row wrap"><button id="approve" class="primary">Approve one review</button><button id="decline">Skip review</button></div>
+          <p id="review-error" role="alert"></p>
+        </div>
+        <div id="panels">
+          <section id="response" hidden>
+            <div class="row" id="status"><h2 class="row" data-icon="agent">Azure FDE</h2><span class="grow" id="verdict" role="status"></span>
+              <div id="copy-actions" class="row" role="group" aria-label="Copy FDE result">
+                <button id="copy-answer" data-icon="copy" title="Copy the answer and source links"><span>Copy answer</span></button>
+                <button id="copy-report" data-icon="clipboard-list" title="Copy this question, answer, evidence, tool activity and usage"><span>Copy report</span></button>
+                <button id="download" data-icon="download" title="Download this answer, diagram and sources as an offline HTML file" hidden>Download answer</button>
+              </div>
+            </div>
+            <div id="answer" class="body"></div>
+          </section>
+          <section id="copilot" hidden>
+            <h2 class="row">GitHub Copilot <small>Manual / this tab</small></h2>
+            <textarea id="reference" dir="auto" maxlength="32000" aria-label="GitHub Copilot answer" placeholder="Paste Copilot's answer to the same question..." autocomplete="off" spellcheck="false"></textarea>
+            <fieldset id="rating"><legend>Your assessment</legend><div class="row wrap">
+              <button>FDE better</button><button>Close</button><button>Copilot better</button>
+            </div></fieldset>
+          </section>
+        </div>
+        <div class="row wrap muted" id="stats"></div>
+        <details id="activity" hidden><summary></summary>
+          <button id="copy-activity" data-icon="copy" title="Copy the tool log and research links without the question or answer"><span>Copy activity</span></button>
+          <ol></ol>
+        </details>
+      </div>
+      </div>
+      <div id="editor">
+        <h1 data-icon="workspace">What Azure decision are you weighing?</h1>
+        <form id="composer">
+          <textarea id="question" aria-label="Azure or Microsoft question" aria-describedby="cost" placeholder="Ask about Azure or Microsoft..." maxlength="4000" rows="4" dir="auto" required></textarea>
+          <div class="row wrap" id="controls">
+            <label id="web-choice" hidden><input type="checkbox" id="web" aria-describedby="web-notice" autocomplete="off">Allow Web IQ</label>
+            <label id="review-choice" hidden title="Review the proposed decisions before approving a separately metered model call"><input type="checkbox" id="review">Offer independent review</label>
+            <button id="send" class="primary" data-icon="send-horizontal" title="Submit one metered Azure question" disabled><span>Ask</span></button>
+          </div>
+          <small id="web-notice" hidden>Web IQ is separately metered. Public search terms may leave the Azure compliance boundary.</small>
+        </form>
+        <small id="billing"><span id="cost">Checking configuration...</span><span id="count">0 / 4,000</span></small>
+        <div role="alert" id="error"></div>
+        <button id="copy-error" data-icon="clipboard-list" title="Copy the failed question and last reported run details" hidden><span>Copy error report</span></button>
+        <div class="row wrap" id="examples"><small>Examples</small>
+          <button data-icon="topology" data-prompt="Design an Azure hub and spoke network for two application VNets and an on-premises office. Show the topology, traffic flows and private DNS path.">Network topology</button>
+          <button data-icon="database" data-prompt="Which Azure storage redundancy option should I choose for public files that must stay in one region and survive a zone outage?">Storage redundancy</button>
+          <button data-icon="cloud" data-prompt="An Azure web app has unpredictable weekend traffic. How should I choose between manual scaling and autoscale?">Weekend traffic</button>
+          <button data-icon="history" data-prompt="How should I retain Azure application logs for 90 days if only the last week needs interactive queries?">Log retention</button>
+          <button data-icon="table-2" data-prompt="A standard GPv2 account stores 900 GB of new block blobs for 18 days before permanent deletion. Assume 30-day months, Hot at $0.020 and Cool at $0.015 per GB-month. Compare capacity and early deletion only. When does Cool become competitive?">Tier costs</button>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="copy-feedback" role="status" aria-live="polite"></div>
+<dialog id="manual-copy" aria-labelledby="manual-title">
+  <div class="row"><h2 class="grow" id="manual-title">Clipboard unavailable</h2>
+    <button class="icon" id="close-copy" data-icon="x" title="Close"></button></div>
+  <textarea readonly aria-label="Text for manual copying" spellcheck="false" dir="auto"></textarea>
+</dialog>
+<dialog id="catalog" aria-labelledby="catalog-title">
+  <div class="row heading">
+    <h2 class="row grow" id="catalog-title" data-icon="wand-sparkles">Skills &amp; MCP</h2>
+    <button class="icon" id="refresh-catalog" data-icon="refresh-cw" title="Refresh catalog"></button>
+    <button class="icon" id="close-catalog" data-icon="x" title="Close catalog"></button>
+  </div>
+  <nav class="row" id="catalog-nav" aria-label="FDE capabilities">
+    <button data-view="skills" aria-pressed="true">Skills <small></small></button>
+    <button data-view="tools" aria-pressed="false">MCP tools <small></small></button>
+    <button data-view="routing" aria-pressed="false">Routing</button>
+  </nav>
+  <div class="muted" id="catalog-info" role="status"></div>
+  <label class="row" id="catalog-filter" data-icon="search" hidden>
+    <input class="grow" type="search" id="catalog-query" aria-label="Filter catalog" autocomplete="off">
+  </label>
+  <div id="catalog-list" tabindex="0"></div>
+  <form id="skill-editor" hidden>
+    <div id="skill-fields">
+      <div class="row"><button type="button" data-icon="arrow-left" id="skill-back">Skills</button>
+        <small class="grow" id="skill-meta"></small></div>
+      <h3 id="skill-name" tabindex="-1"></h3>
+      <label>Description<textarea id="skill-description" rows="3" maxlength="1024" required dir="auto"></textarea></label>
+      <label class="grow">Instructions<textarea id="skill-instructions" maxlength="8000" required dir="auto"></textarea></label>
+    </div>
+    <div class="row wrap" id="skill-actions">
+      <small id="skill-status" role="status"></small>
+      <button id="skill-reset" type="button" data-icon="history">Restore default</button>
+      <span class="grow"></span>
+      <button id="skill-save" type="submit" class="primary" data-icon="check">Save changes</button>
+    </div>
+  </form>
+</dialog>
+<script>
+const byId = id => document.getElementById(id);
+const question = byId('question');
+const compact = matchMedia('(max-width:800px)');
+const labels = {reviewed:'Reviewed', conditional:'Conditional', unreviewed:'Provisional / not reviewed',
+  incomplete:'Incomplete / no answer', revise:'Revision needed / no answer', error:'Not completed'};
+const phases = {scope:'Checking topic',lead:'Considering the question', plan_design:'Planning decisions', load_skill:'Reading design guidance',
+  tools:'Consulting sources', validation:'Checking the answer',
+  search_docs:'Finding Microsoft Learn guides', search_web:'Searching with Web IQ', read_doc:'Reading Microsoft Learn',
+  writing:'Writing the response',
+  list_skills:'Selecting guidance', consult_learn:'Consulting Microsoft Learn', read_official:'Reading sources',
+  search_official:'Finding sources', find_meters:'Finding price meters', retail_price:'Checking prices',
+  review_design:'Validating the answer', reviewer:'Reviewing the evidence'};
+const failures = {model_read_timeout:'Model response read timeout',model_timeout:'Model request timeout',
+  documentation_timeout:'Microsoft Learn connection timeout',documentation_unavailable:'Microsoft Learn unavailable',
+  output_rejected:'Public-content check failed',unverified_link:'Unverified answer link',
+  model_connection:'Model connection failed',model_rate_limit:'Model rate limited',model_access:'Model access denied',
+  output_limit:'Model output limit reached',turn_timeout:'Turn time limit reached',incomplete:'Incomplete step',
+  response_incomplete:'Incomplete model response',response_failed:'Failed model response',content_filter:'Response filtered',
+  refusal:'Request declined',no_final_answer:'No final answer',unexpected_output:'Unexpected response item',
+  unexpected_tool:'Unrecognized or out-of-bounds operation',
+  access_disabled:'FDE access disabled',run_failed:'FDE could not finish'};
+const runs = JSON.parse(sessionStorage.getItem('fde-solo-results') || '[]');
+const contextLimit = 4;
+for(const item of runs) item.id??=crypto.randomUUID();
+const params=new URLSearchParams(location.search);
+if(params.has('mode')) {
+  const url=new URL(location.href);
+  url.searchParams.delete('mode');
+  history.replaceState(history.state,'',url);
+}
+const isResearch=value=>value==='research'||value==='focused';
+const isProse=result=>typeof result.text==='string';
+let config, current, controller, lexer;
+
+function icon(name) {
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  const use=document.createElementNS(svg.namespaceURI,'use');
+  use.setAttribute('href','/icons.svg#'+name);
+  svg.setAttribute('aria-hidden','true'); svg.append(use);
+  return svg;
+}
+function add(parent,tag,text,style='') {
+  const element=document.createElement(tag);
+  element.textContent=text; element.className=style;
+  parent.append(element);
+  return element;
+}
+for(const item of document.querySelectorAll('[data-icon]')) item.prepend(icon(item.dataset.icon));
+const catalog=byId('catalog'), catalogList=byId('catalog-list'), filter=byId('catalog-query');
+const views=byId('catalog-nav').querySelectorAll('button');
+const skillEditor=byId('skill-editor'), descriptionField=byId('skill-description'), instructionsField=byId('skill-instructions');
+let capabilities, guides, view='skills', catalogRequest=0, editing, saving=false;
+const skillStorage='fde-public-skill-edits';
+function publicSite() {
+  return config!=null&&Object.hasOwn(config,'public_daily_turns');
+}
+function browserEdits() {
+  if(!publicSite())return {};
+  try {
+    const edits=JSON.parse(localStorage.getItem(skillStorage)||'{}');
+    return Object.fromEntries(Object.entries(edits).filter(([,value])=>typeof value?.description==='string'&&typeof value.instructions==='string'));
+  } catch { return {}; }
+}
+function changedSkill() {
+  if(!editing)return false;
+  const guide=guides[editing];
+  return guide.description!==descriptionField.value||guide.instructions!==instructionsField.value;
+}
+function skillState(message='',error=false) {
+  const guide=guides[editing], dirty=changedSkill();
+  byId('skill-meta').textContent=guide.editable?`Version ${guide.version} / ${guide.custom?'Customized':'Built-in'}`:'Pinned / Read only';
+  const scope=publicSite()?'This browser only. Edits are sent with your questions.':'Local to this FDE workspace.';
+  byId('skill-status').textContent=message||(dirty?'Unsaved changes':guide.editable?scope+' Public or synthetic text only.':'Operator-approved guide');
+  byId('skill-status').dataset.error=String(error);
+  byId('skill-save').hidden=!guide.editable;
+  byId('skill-save').disabled=saving||!dirty||!descriptionField.value.trim()||!instructionsField.value.trim();
+  byId('skill-reset').hidden=!guide.custom;
+  byId('skill-reset').disabled=byId('skill-back').disabled=byId('close-catalog').disabled=saving;
+  descriptionField.readOnly=instructionsField.readOnly=saving||!guide.editable;
+}
+function openSkill(name) {
+  const guide=guides[name];
+  editing=name; catalog.dataset.editing=''; skillEditor.hidden=false;
+  byId('skill-name').textContent=name;
+  descriptionField.value=guide.description; instructionsField.value=guide.instructions;
+  skillState(); byId('skill-name').focus();
+}
+function leaveSkill() {
+  if(saving||changedSkill()&&!confirm('Discard unsaved changes?'))return false;
+  const name=editing;
+  editing=null; delete catalog.dataset.editing; skillEditor.hidden=true;
+  if(name) {
+    renderCatalog();
+    const row=[...catalogList.querySelectorAll('.skill')].find(button=>button.dataset.name===name);
+    (row||filter).focus();
+  }
+  return true;
+}
+async function saveSkill(reset) {
+  const name=editing, guide=guides[name];
+  if(!guide.editable||saving||(reset&&!confirm('Restore the built-in description and instructions?')))return;
+  const content=reset?null:{description:descriptionField.value,instructions:instructionsField.value};
+  saving=true; skillState('Saving...');
+  try {
+    const response=await post('/api/solo/skills/'+encodeURIComponent(name),{revision:guide.revision,content});
+    const updated=await response.json();
+    if(publicSite()) {
+      const edits=browserEdits();
+      if(reset)delete edits[name];
+      else edits[name]={description:updated.description,instructions:updated.instructions};
+      localStorage.setItem(skillStorage,JSON.stringify(edits));
+    }
+    guides[name]=updated;
+    descriptionField.value=updated.description; instructionsField.value=updated.instructions;
+    saving=false; skillState(reset?'Default restored.':'Saved. Available on the next skill load.');
+  } catch(error) {
+    saving=false; skillState(error.message,true);
+  }
+}
+skillEditor.oninput=()=>skillState();
+skillEditor.onsubmit=event=>{event.preventDefault(); saveSkill(false);};
+byId('skill-reset').onclick=()=>saveSkill(true);
+byId('skill-back').onclick=leaveSkill;
+catalog.oncancel=event=>{if(editing){event.preventDefault(); leaveSkill();}};
+function catalogRow(title,text) {
+  const row=add(catalogList,'section','');
+  const heading=add(row,'h3',title,'row wrap');
+  add(row,'p',text);
+  return heading;
+}
+function renderCatalog() {
+  catalogList.replaceChildren(); catalogList.scrollTop=0;
+  const local=view==='skills'&&config?.standalone;
+  byId('catalog-filter').hidden=!(local?guides:capabilities)||view==='routing';
+  for(const button of views) {
+    const key=button.dataset.view;
+    button.setAttribute('aria-pressed',String(view===key));
+    const items=key==='skills'&&guides?guides:capabilities?.[key];
+    if(key!=='routing')button.querySelector('small').textContent=items?Object.keys(items).length:'';
+  }
+  if(!(local?guides:capabilities))return;
+  const {skills,tools,learn,default_skill,ready,max_tools,max_lookups}=capabilities||{};
+  if(view==='routing') {
+    if(config.standalone) {
+      catalogRow('Azure FDE',`${capabilities.max_calls} lead calls, ${max_tools} tools, ${max_lookups} discovery calls and ${capabilities.max_pages} Learn documents maximum. No independent review.`);
+      catalogRow('Evidence','Article matches are candidates. Only passages read during this turn are eligible for citations.');
+      catalogRow('Web IQ',capabilities.max_web?`Up to ${capabilities.max_web} additional model calls for Microsoft Learn discovery. Public product terms only.`:'Off for this turn.');
+      return;
+    }
+    catalogRow('1. Plan / required','Each turn starts with plan_design. The model identifies decisions and up to two shared limits, including dependencies on other services.');
+    catalogRow('2. Skill / model choice',default_skill?
+      `The model picks a specialty from the names on plan_design. If omitted, it defaults to ${default_skill}. For a gap it can use list_skills and load_skill. Guides are checklists, not evidence.`:
+      'No default guide is available.');
+    catalogRow('3. Research',`FDE looks up planned limits in Microsoft Learn. The model chooses further research. Both count toward ${max_tools} tool calls and ${max_lookups} public lookups per question.`);
+    catalogRow('4. Validation / required','review_design checks the cited evidence and structured claims. After planning, only review is offered in the last two lead turns or with two tool calls left.');
+    catalogRow('5. Independent review / approval only','One separate model call with the approved evidence packet and no tools.');
+    return;
+  }
+  const search=filter.value.trim().toLowerCase();
+  filter.placeholder=view==='skills'?'Filter by skill or topic':'Filter by tool or purpose';
+  if(local) {
+    for(const [name,guide] of Object.entries(guides)) {
+      if(!`${name} ${guide.description} ${guide.instructions}`.toLowerCase().includes(search))continue;
+      const row=add(catalogList,'button','','skill');
+      row.dataset.name=name; row.onclick=()=>openSkill(name);
+      const body=add(row,'span','','grow');
+      add(body,'code',name);
+      add(body,'span',guide.description,'muted');
+      if(guide.custom||!guide.editable)add(body,'small',guide.custom?'Customized':'Read only');
+      row.append(icon('chevron-right'));
+    }
+    if(!Object.keys(guides).length)add(catalogList,'p','No skill guides enabled.');
+  } else if(view==='skills') {
+    for(const [name,description] of Object.entries(skills)) {
+      if(!`${name} ${description}`.toLowerCase().includes(search))continue;
+      const heading=catalogRow(name,description);
+      if(name===default_skill)add(heading,'span','Default','default');
+    }
+    if(!Object.keys(skills).length)add(catalogList,'p','No skill guides enabled.');
+  } else {
+    for(const [name,tool] of Object.entries(tools)) {
+      const purpose=phases[name]||'';
+      if(!`${name} ${purpose} ${tool.description} ${tool.inputs.join(' ')}`.toLowerCase().includes(search))continue;
+      const row=add(catalogList,'details','');
+      const title=add(row,'summary','');
+      add(title,'code',name); title.append(purpose);
+      add(row,'p',tool.description);
+      add(row,'small',`Inputs: ${tool.inputs.join(', ')||'None'}`);
+    }
+    if(`microsoft learn mcp ${learn.join(' ')}`.toLowerCase().includes(search)) {
+      catalogRow('Microsoft Learn MCP / upstream',ready?learn.join(', '):'Required documentation tools unavailable.');
+    }
+  }
+  if(!catalogList.childElementCount)add(catalogList,'p','No matches.');
+}
+async function refreshCatalog() {
+  const refresh=byId('refresh-catalog'), info=byId('catalog-info');
+  const request=++catalogRequest, local=view==='skills'&&config?.standalone;
+  refresh.disabled=true;
+  if(local)guides=null; else capabilities=null;
+  renderCatalog();
+  info.dataset.state=''; info.textContent=local?'Loading skills...':'Checking public tools...';
+  try {
+    const web=config?.standalone&&byId('web').checked?'?web_search=true':'';
+    const path=local?'/api/solo/skills':'/api/solo/capabilities'+web;
+    const response=await fetch(path,{cache:'no-store',redirect:'error'});
+    const data=await response.json();
+    if(request!==catalogRequest)return;
+    if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Catalog unavailable.');
+    if(local) {
+      guides=data;
+      for(const [name,{description,instructions}] of Object.entries(browserEdits())) {
+        if(Object.hasOwn(guides,name)&&guides[name].editable)Object.assign(guides[name],{description,instructions,custom:true});
+      }
+      const scope=publicSite()?'This browser':'Workspace skills';
+      info.textContent=`${scope} / ${Object.values(guides).filter(guide=>guide.custom).length} customized`;
+    } else {
+      capabilities=data;
+      const {server,ready}=capabilities;
+      info.dataset.state=ready?'ready':'warning';
+      info.textContent=`${server} / MCP server / `+(ready?'Microsoft Learn connected':'Microsoft Learn unavailable. FDE cannot start.');
+    }
+    renderCatalog();
+  } catch(error) {
+    if(request!==catalogRequest)return;
+    info.dataset.state='warning'; info.textContent=error.message;
+  } finally { if(request===catalogRequest)refresh.disabled=false; }
+}
+for(const button of views)button.onclick=()=>{
+  view=button.dataset.view; filter.value=''; refreshCatalog();
+};
+filter.oninput=renderCatalog;
+byId('refresh-catalog').onclick=refreshCatalog;
+byId('open-catalog').onclick=()=>{
+  filter.value=''; catalog.showModal(); refreshCatalog();
+};
+byId('close-catalog').onclick=()=>{if(leaveSkill())catalog.close();};
+
+function theme() {
+  const dark=document.documentElement.dataset.theme==='dark';
+  byId('theme').replaceChildren(icon(dark?'sun':'moon'));
+  byId('theme').title=dark?'Light theme':'Dark theme';
+}
+byId('theme').onclick=()=>{
+  const root=document.documentElement;
+  root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';
+  localStorage.setItem('fde-theme',root.dataset.theme); theme();
+};
+function navigation(open) {
+  byId('nav').hidden=!open; byId('scrim').hidden=!open||!compact.matches;
+  byId('menu').setAttribute('aria-expanded',String(open));
+}
+function save() {
+  runs.splice(25);
+  sessionStorage.setItem('fde-solo-results',JSON.stringify(runs));
+}
+function discussion(item) {
+  const turns=[];
+  while(item && !turns.includes(item)) {
+    turns.unshift(item);
+    item=item.parent && runs.find(previous=>previous.id===item.parent);
+  }
+  return turns;
+}
+function publicTurn({question,result}) {
+  if(isProse(result))return {question,answers:result.prior_answers.map(({status,answer})=>({status,answer}))};
+  const answers=result.answers.map(({id,status,answer})=>({
+    status:result.review.open?.includes(id)?'open':status,answer
+  }));
+  return {question,answers,missing_inputs:result.missing_inputs||[]};
+}
+function verdict(result,brief=false) {
+  if(result.out_of_scope)return 'Outside scope';
+  if(isProse(result))return 'Not reviewed';
+  const receipt=result.review;
+  if(brief&&receipt.status==='unreviewed')return 'Provisional';
+  return receipt.reason==='clarification'?'Awaiting details':labels[receipt.status]||'No verdict';
+}
+function historyList() {
+  const recent=byId('recent'); recent.replaceChildren();
+  const parents=new Set(runs.map(item=>item.parent));
+  const latest=runs.filter(item=>!parents.has(item.id));
+  byId('total').textContent=latest.length||'';
+  const rated=runs.filter(item=>item.rating);
+  const score=byId('score'); score.replaceChildren(); score.hidden=!rated.length;
+  add(score,'strong','Your comparisons');
+  for(const option of byId('rating').querySelectorAll('button')) {
+    const row=add(score,'div',option.textContent);
+    add(row,'strong',rated.filter(item=>item.rating===option.textContent).length);
+  }
+  for(const item of latest) {
+    const turns=discussion(item);
+    const button=add(recent,'button','');
+    button.append(icon('message-square-text'));
+    const text=add(button,'span',turns[0].question,'truncate');
+    const summary=item.rating||(turns.length>1?`${turns.length} turns`:verdict(item.result,true));
+    add(text,'small',summary,'truncate');
+    button.title=item.question; button.disabled=!!controller;
+    button.setAttribute('aria-current',String(turns.includes(current)));
+    button.onclick=()=>show(item);
+  }
+}
+function webUsage({activity,usage}) {
+  const calls=(activity||[]).filter(step=>step.research?.web);
+  const reported=calls.length===usage.web&&calls.every(step=>Number.isInteger(step.research.web_requests));
+  const requests=reported?calls.reduce((sum,step)=>sum+step.research.web_requests,0):'unknown';
+  return `Web IQ: ${usage.web} model calls, ${requests} search requests`;
+}
+function stats(usage,seconds) {
+  const area=byId('stats'); area.replaceChildren();
+  add(area,'span',current.model);
+  if(seconds!=null) add(area,'span',`${seconds} s`);
+  if(!usage)return;
+  add(area,'span',`Model calls: ${usage.lead} lead`+(usage.reviewer?`, ${usage.reviewer} review`:''));
+  if(usage.web)add(area,'span',current.result?webUsage(current.result):`Web IQ calls: ${usage.web}`);
+  add(area,'span',`Tools: ${usage.tools}`);
+  add(area,'span',`Tokens: ${usage.tokens?.toLocaleString() ?? 'unknown'}`);
+  const timings=current.result?.timings;
+  if(timings?.length) {
+    const duration=stage=>timings.filter(row=>row.stage===stage).reduce((total,row)=>total+row.ms,0);
+    add(area,'span',`Lead: ${(duration('lead')/1000).toFixed(1)} s`);
+    add(area,'span',`Discovery and tools: ${((duration('discovery')+duration('tools'))/1000).toFixed(1)} s`);
+  }
+}
+function researchFields(trace,full=false) {
+  const fields=[];
+  if(trace.queries?.length)fields.push([trace.web?'Web IQ query':'Learn searches',trace.queries.join('\n')]);
+  if(trace.searches!=null)fields.push(['Learn requests',`${trace.searches} sent, ${trace.cached_searches} reused`]);
+  if(trace.web)fields.push(['Web requests',trace.web_requests??'unknown']);
+  if(trace.candidates) {
+    const candidates=Object.entries(trace.candidates).map(([key,url])=>`${key}: ${sourceURL(url)}`);
+    fields.push(['Candidates',candidates.join('\n')||'None']);
+  }
+  if(trace.fetches!=null)fields.push(['Learn fetches',trace.fetches]);
+  for(const [key,name] of Object.entries(trace.sources||{})) {
+    const count=(trace.selected||[]).filter(ref=>ref.startsWith(`${key}:`)).length;
+    const legacy=/^MS\d+$/.test(key)?`https://learn.microsoft.com/en-us/${name}`:'';
+    const link=full&&sourceURL(trace.links?.[key]||legacy);
+    fields.push([key,`${link||name} (${count} selected)`]);
+  }
+  if(trace.rereadable?.length)fields.push(['Local copies',trace.rereadable.join(', ')]);
+  if(full&&trace.new_passages!=null)fields.push(['New passages',trace.new_passages]);
+  if(full&&trace.selected)fields.push(['Selected',trace.selected.join(', ')||'None']);
+  if(trace.related_limits?.length)fields.push(['Possible limit rows',trace.related_limits.join(', ')]);
+  fields.push(['Delivered',trace.delivered.join(', ')||'None']);
+  if(trace.fragments?.length)fields.push(['Partial',trace.fragments.join(', ')]);
+  if(trace.lookups_left!=null)fields.push(['Remaining',`${trace.lookups_left} lookups, ${trace.pages_left} sources`]);
+  return fields;
+}
+function researchSummary(trace) {
+  const counts=[];
+  if(trace.candidates)counts.push(`${Object.keys(trace.candidates).length} candidates`);
+  if(trace.web)counts.push(`Web requests: ${trace.web_requests??'unknown'}`);
+  if(trace.reused)counts.push('Cached');
+  if(trace.section)counts.push('Local section');
+  if(trace.continuation)counts.push('Next page');
+  if(trace.selected)counts.push(`${trace.selected.length} selected`);
+  counts.push(`${trace.delivered.length} delivered`);
+  if(trace.more)counts.push('More available');
+  return counts.join(' / ');
+}
+function researchActivity(row,trace) {
+  const detail=add(row,'details','');
+  add(detail,'summary',researchSummary(trace));
+  const fields=add(detail,'dl','');
+  for(const [label,value] of researchFields(trace)) {
+    add(fields,'dt',label);
+    add(fields,'dd',value);
+  }
+}
+function toolActivity(steps,append=false) {
+  const panel=byId('activity'), list=panel.querySelector('ol');
+  if(!append) { panel.open=false; list.replaceChildren(); }
+  panel.hidden=!steps?.length;
+  byId('copy-activity').hidden=!!controller;
+  if(panel.hidden)return;
+  const skills=new Set();
+  for(const step of steps) {
+    const row=add(list,'li','');
+    add(row,'code',step.tool);
+    const dependency=step.dependency && (current.result.requirements?.[step.dependency]||step.dependency);
+    const required=current.result?.mode==='simplified'?'Evidence scope':'Required';
+    add(row,'small',dependency?`Shared limit: ${dependency}`:step.recovery?'Evidence recovery':step.required?required:'Model choice');
+    if(step.skill) {
+      skills.add(step.skill);
+      const source=step.default?'Default guide':step.tool==='plan_design'?'Selected guide':'Loaded guide';
+      add(row,'div',`${source}: ${step.skill}`);
+    }
+    if(step.review_skill)add(row,'div',`Reviewer guide: ${step.review_skill}`);
+    if(step.status)add(row,'small',step.status);
+    if(step.research?.delivered)researchActivity(row,step.research);
+  }
+  panel.querySelector('summary').textContent=['Tool activity',...skills].join(' / ');
+}
+function showCosts(parent,cost) {
+  const area=add(parent,'section','','costs');
+  const table=add(area,'table','');
+  add(table,'caption',`Capacity only: ${cost.capacity_gb} GB for ${cost.days} days`);
+  const heading=table.createTHead().insertRow();
+  for(const name of ['Tier','USD / GB-month','Billed days','Total USD'])add(heading,'th',name).scope='col';
+  const body=table.createTBody();
+  for(const [tier,rate,days,total] of [['Hot',cost.hot_rate,cost.days,cost.base_usd],
+                                      [cost.tier,cost.tier_rate,cost.billed_days,cost.tier_usd]]) {
+    const row=body.insertRow();
+    add(row,'th',tier).scope='row';
+    for(const value of [rate,days,total])add(row,'td',value);
+    if(Number(total)<Number(tier==='Hot'?cost.tier_usd:cost.base_usd))row.className='lower';
+  }
+  add(area,'small',`Supplied rates, ${cost.month_days}-day month. ${cost.tier} includes $${cost.early_deletion_usd} for early deletion (${cost.minimum_days}-day minimum).`);
+  const day=cost.first_day_no_more_expensive;
+  add(area,'p',day===null?`${cost.tier} never matches Hot at these rates.`:`${cost.tier} costs no more than Hot from day ${day}.`);
+}
+function citation(parent,source,index,prefix) {
+  const link=add(parent,'a',`[${index+1}]`,'citation');
+  link.title=source.title; link.href=`#${prefix}source-${index}`;
+  link.onclick=event=>{
+    event.preventDefault();
+    const detail=byId(`${prefix}source-${index}`);
+    detail.open=true; detail.querySelector('summary').focus();
+    detail.scrollIntoView({block:'nearest'});
+  };
+}
+function prose(result,area,citations,prefix) {
+  const block=add(area,'div','','body prose'); block.dir='auto';
+  const refs=new Map(citations.map(([ref],index)=>[ref,index]));
+  const tags={paragraph:'p',heading:'h3',strong:'strong',em:'em',del:'del',blockquote:'blockquote',list_item:'li',br:'br',hr:'hr'};
+  function text(parent,value) {
+    for(const piece of value.split(/(\[(?:MS|EXT)\d+(?::P\d+)?\]|\b[A-Z]+\d+:P\d+\b)/g)) {
+      const index=refs.get(piece.replace(/^\[|\]$/g,''));
+      if(index===undefined)parent.append(piece);
+      else citation(parent,citations[index][1],index,prefix);
+    }
+  }
+  function render(parent,tokens) {
+    for(const token of tokens) {
+      if(token.type==='space')continue;
+      if(token.type==='table') {
+        const table=add(add(parent,'div','','table-scroll'),'table','');
+        const head=table.createTHead(), body=table.createTBody();
+        for(const cells of [token.header,...token.rows]) {
+          const row=(cells===token.header?head:body).insertRow();
+          for(const cell of cells) {
+            const value=add(row,cell.header?'th':'td','');
+            if(cell.align)value.style.textAlign=cell.align;
+            render(value,cell.tokens);
+          }
+        }
+      } else if(token.type==='list') {
+        const list=add(parent,token.ordered?'ol':'ul','');
+        if(token.ordered)list.start=token.start;
+        render(list,token.items);
+      } else if(token.type==='code'||token.type==='codespan') {
+        add(parent,token.type==='code'?'pre':'code',token.text);
+      } else if(tags[token.type]) {
+        render(add(parent,tags[token.type],''),token.tokens||[]);
+      } else if(token.tokens)render(parent,token.tokens);
+      else text(parent,token.text??token.raw);
+    }
+  }
+  try {
+    if(lexer)render(block,lexer(result.text));
+    else text(add(block,'p',''),result.text);
+  } catch {
+    block.replaceChildren(); text(add(block,'p',''),result.text);
+  }
+  if(result.unmatched?.length)add(area,'small',`Unverified references: ${result.unmatched.join(', ')}`,'unverified');
+}
+function decisionLabel(result,key) {
+  return result.requirements?.[key]||key.replace(/^D(\d+)$/,'Decision $1');
+}
+function tradeoffLines(trade) {
+  return [`Baseline: ${trade.baseline} (${trade.outcome})`,trade.change&&`Change: ${trade.change}`,
+    `Assumption: ${trade.assumption}`,`Test: ${trade.test}`].filter(Boolean);
+}
+function decisions(result,area,citations,prefix) {
+  const receipt=result.review;
+  const label=key=>decisionLabel(result,key);
+  for(const item of result.answers) {
+    const block=add(area,'section','','decision');
+    const state=receipt.open?.includes(item.id)?'open':item.status;
+    if(result.answers.length>1||state!=='proposed')add(block,'h3',label(item.id)+(state==='proposed'?'':` / ${state}`));
+    const message=add(block,'p',item.answer);
+    message.dir='auto';
+    citations.forEach(([ref,source],index)=>{
+      if(item.passages.includes(ref))citation(message,source,index,prefix);
+    });
+    if(result.costs?.[item.id])showCosts(block,result.costs[item.id]);
+    const trade=item.tradeoff;
+    if(trade) {
+      const why=add(block,'details','');
+      add(why,'summary','Tradeoff and validation');
+      for(const line of tradeoffLines(trade))add(why,'p',line);
+    }
+  }
+  if(receipt.reason==='missing_evidence') {
+    add(area,'p',receipt.available?.length?'FDE could not tie a decision to the retrieved passages. No recommendation was released.':
+      'FDE did not retrieve a complete supporting passage. No recommendation was released.');
+  } else if(receipt.notice && receipt.status!=='unreviewed')add(area,'p',receipt.notice);
+  if(receipt.status==='unreviewed' && receipt.reason && receipt.reason!=='review_not_approved')add(area,'small',`Review: ${receipt.reason.replaceAll('_',' ')}`);
+  if(receipt.reason!=='clarification')for(const missing of result.missing_inputs||[]) add(area,'p',`Missing input: ${missing}`);
+  if(receipt.open?.length) add(area,'p',`Unresolved: ${receipt.open.map(label).join('; ')}`);
+  if(receipt.revise?.length) add(area,'p',`Needs revision: ${receipt.revise.map(label).join('; ')}`);
+  if(receipt.challenge) add(area,'p',`Reviewer: ${receipt.challenge}`);
+  if(receipt.action) add(area,'p',`Next check: ${receipt.action}`);
+}
+function sourceURL(value) {
+  if(!/^https:\/\/(learn\.microsoft\.com|azure\.microsoft\.com|prices\.azure\.com|docs\.aws\.amazon\.com)\//i.test(value))return '';
+  try {
+    const url=new URL(value);
+    const view=url.hostname==='learn.microsoft.com'&&/^\?view=[A-Za-z0-9][A-Za-z0-9_.-]{0,89}$/.test(url.search)?url.search:'';
+    return url.origin+url.pathname+view+(/^#[a-z0-9_-]+$/i.test(url.hash)?url.hash:'');
+  } catch { return ''; }
+}
+function references(result) {
+  return Object.entries((isProse(result)?result.citations:result.review?.citations)||{});
+}
+const charts=new WeakMap();
+function answer(result,area,prefix='') {
+  area.replaceChildren();
+  const citations=references(result);
+  if(result.topology) {
+    const figure=add(area,'figure','','topology');
+    add(figure,'small','Drawing architecture...');
+    const ready=import('/fde-topology.js').then(module=>module.render(figure,result.topology,icon,config.diagram_icons,download)).catch(()=>{
+      figure.replaceChildren();
+      add(figure,'small','Diagram unavailable. Check the layout assets.','unverified');
+      return null;
+    });
+    charts.set(figure,ready);
+  } else if(result.topology_error) {
+    add(area,'small','The proposed diagram was invalid. Only the written answer is shown.','unverified');
+  }
+  if(isProse(result))prose(result,area,citations,prefix);
+  else decisions(result,area,citations,prefix);
+  if(!citations.length)return;
+  const refs=add(area,'section','','references');
+  add(refs,'h3','Sources');
+  citations.forEach(([,source],index)=>{
+    const detail=add(refs,'details','');
+    detail.id=`${prefix}source-${index}`;
+    add(detail,'summary',`[${index+1}] ${source.title}`);
+    if(source.quote)add(detail,'blockquote',[source.header,source.quote].filter(Boolean).join('\n'));
+    else add(detail,'small','Article only');
+    const url=sourceURL(source.url);
+    if(url) {
+      const host=new URL(url).hostname;
+      const link=add(detail,'a',host==='learn.microsoft.com'?'Microsoft Learn':host,'command');
+      link.href=url; link.target='_blank'; link.rel='noopener noreferrer'; link.append(icon('external-link'));
+    }
+  });
+}
+function earlierTurns(item) {
+  const area=byId('earlier'); area.replaceChildren();
+  discussion(item).slice(0,-1).forEach((turn,index)=>{
+    const part=add(area,'article','','turn');
+    const prompt=add(part,'div','','row question');
+    add(prompt,'p',turn.question,'prompt').dir='auto';
+    const open=add(prompt,'button','','icon'); open.append(icon('message-square-text'));
+    open.title='Open this turn'; open.disabled=!!controller; open.onclick=()=>show(turn);
+    const heading=add(part,'div','','row wrap');
+    add(heading,'strong','Azure FDE').prepend(icon('agent'));
+    add(heading,'small',verdict(turn.result));
+    if(turn.rating)add(heading,'small',turn.rating);
+    answer(turn.result,add(part,'div','','body'),`turn-${index}-`);
+  });
+}
+function updateForm() {
+  byId('review-choice').hidden=byId('review').disabled=!config||config.standalone;
+  byId('web-choice').hidden=byId('web').disabled=!config?.standalone||publicSite();
+  if(byId('web').disabled)byId('web').checked=false;
+  byId('web-notice').hidden=byId('web').disabled||!byId('web').checked;
+  byId('send').disabled=!config||!!controller||!question.value.trim();
+  byId('count').textContent=`${question.value.length.toLocaleString()} / 4,000`;
+  if(config) {
+    const count=Math.min(contextLimit,discussion(current).filter(turn=>!turn.result?.out_of_scope).length);
+    const extra=!config.standalone?' + 1 optional review':byId('web').checked?` + ${config.research.max_web} web calls`:'';
+    const budget=config.public_daily_turns?`${config.public_daily_turns} shared turns per UTC day`:`Up to ${config.max_calls} model calls per turn${extra}`;
+    byId('cost').textContent=`Metered Azure OpenAI / ${budget}`+(count?` / ${count} prior turn${count===1?'':'s'}`:'');
+  }
+}
+function comparison(open) {
+  byId('result').classList.toggle('comparing',open);
+  byId('compare').setAttribute('aria-pressed',String(open));
+  byId('copilot').hidden=!open;
+  byId('reference').value=current?.copilot||'';
+  byId('rating').disabled=!current?.copilot?.trim();
+  for(const button of byId('rating').querySelectorAll('button')) {
+    button.setAttribute('aria-pressed',String(button.textContent===current?.rating));
+  }
+}
+byId('compare').onclick=()=>{
+  comparison(byId('copilot').hidden);
+  if(!byId('copilot').hidden)byId('reference').focus();
+};
+byId('reference').oninput=event=>{
+  current.copilot=event.target.value;
+  delete current.rating;
+  save(); historyList(); comparison(true);
+};
+for(const button of byId('rating').querySelectorAll('button'))button.onclick=()=>{
+  current.rating=current.rating===button.textContent?null:button.textContent;
+  save(); historyList(); comparison(true);
+};
+function show(item,draft='') {
+  current=item;
+  if(compact.matches) navigation(false);
+  byId('editor').hidden=!!controller; byId('pane').classList.toggle('blank',!item);
+  byId('pane').scrollTop=0; byId('timeline').hidden=!item;
+  byId('error').textContent=''; byId('busy').hidden=!controller;
+  byId('copy-error').hidden=true; byId('copy-error').onclick=null;
+  byId('approval').hidden=true; byId('response').hidden=!item?.result;
+  byId('new').disabled=!!controller; byId('edit').disabled=!!controller;
+  for(const key of ['compare','download','download-json','remove','again']) byId(key).hidden=!item?.result;
+  comparison(!!item?.copilot);
+  toolActivity(item?.result?.activity);
+  earlierTurns(item);
+  question.value=draft; question.rows=item?2:4;
+  question.placeholder=item&&!item.result?.out_of_scope?'Ask a follow-up or add missing details...':'Ask about Azure or Microsoft...';
+  question.setAttribute('aria-label',item?'Follow-up question':'Azure or Microsoft question');
+  byId('send').querySelector('span').textContent=item?'Reply':'Ask';
+  byId('review').checked=byId('web').checked=false;
+  if(item) {
+    byId('prompt').textContent=item.question;
+    stats(item.result?.usage,item.result?.seconds);
+    if(item.result) {
+      byId('verdict').textContent=verdict(item.result);
+      byId('verdict').dataset.state=item.result.review?.status||'unreviewed';
+      byId('copy-answer').hidden=!(item.result.text||item.result.answers?.length);
+      answer(item.result,byId('answer'));
+      sessionStorage.setItem('fde-solo-current',item.id);
+    }
+    byId('current-question').scrollIntoView({block:'start'});
+  } else {
+    sessionStorage.removeItem('fde-solo-current');
+  }
+  if(!item||draft)question.focus();
+  updateForm(); historyList();
+}
+async function post(path,data,signal) {
+  const response=await fetch(path,{method:'POST',headers:{'X-FDE':'workspace','Content-Type':'application/json'},
+    body:JSON.stringify(data),signal,cache:'no-store',redirect:'error'});
+  if(!response.ok) {
+    const error=await response.json();
+    throw Error(typeof error.detail==='string'?error.detail:path.startsWith('/api/solo/skills/')?
+      'Check the description and instructions.':'Check the question and public confirmation.');
+  }
+  return response;
+}
+function review(event) {
+  if(catalog.open)catalog.close();
+  byId('phase').textContent='Awaiting review decision';
+  byId('review-cost').textContent=`One additional metered call to ${event.model} with ${Object.keys(event.packet.evidence).length} public excerpts. Expires in 2 minutes.`;
+  byId('draft').replaceChildren();
+  for(const [key,proposal] of Object.entries(event.packet.proposals)) {
+    add(byId('draft'),'p',`${event.packet.requirements[key]}: ${proposal.answer}`);
+    if(proposal.retention_cost)showCosts(byId('draft'),proposal.retention_cost);
+  }
+  byId('packet').textContent=JSON.stringify(event.packet,null,2);
+  byId('review-error').textContent=''; byId('approval').hidden=false;
+  byId('approve').disabled=byId('decline').disabled=false;
+  async function decide(approved) {
+    byId('approve').disabled=byId('decline').disabled=true;
+    try {
+      await post('/api/solo/review',{ticket:event.ticket,approved},controller.signal);
+      byId('approval').hidden=true;
+    } catch(error) { byId('review-error').textContent=error.message; }
+  }
+  byId('approve').onclick=()=>decide(true);
+  byId('decline').onclick=()=>decide(false);
+  byId('approval').scrollIntoView({block:'nearest'});
+}
+async function readEvents(response,attempt) {
+  const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer='';
+  for(;;) {
+    const {value,done}=await reader.read();
+    if(done)throw Error('Connection closed before the answer arrived.');
+    const lines=(buffer+value).split('\n'); buffer=lines.pop();
+    for(const line of lines) {
+      const event=JSON.parse(line);
+      if(event.type==='progress') {
+        if(Object.hasOwn(phases,event.step))attempt.timeline.push({step:event.step,seconds:event.seconds});
+        if(event.completed_tools?.length) {
+          attempt.activity.push(...event.completed_tools);
+          if(isResearch(attempt.mode))toolActivity(event.completed_tools,true);
+        }
+        attempt.usage=event.usage;
+        const label=phases[event.step]||'Researching';
+        byId('phase').textContent=['scope','lead','reviewer','writing'].includes(event.step)?label:`${label} / ${event.step}`;
+        stats(event.usage);
+      } else if(event.type==='review')review(event);
+      else if(event.type==='result')return {...event,timeline:attempt.timeline};
+      else if(event.type==='error') {
+        if(Object.hasOwn(failures,event.code)||/^model_http_\d{3}$/.test(event.code)) {
+          attempt.code=event.code;
+          attempt.status=failures[event.code]||'Model HTTP error';
+        }
+        if(event.code==='model_http_400') {
+          attempt.providerCode=event.provider_code;
+          attempt.parameter=event.parameter;
+        }
+        attempt.status??=event.message.startsWith('Time limit')?'Time limit reached':'FDE could not finish';
+        if(event.usage)attempt.usage=event.usage;
+        if(Array.isArray(event.lead_outputs))attempt.lead_outputs=event.lead_outputs;
+        if(Array.isArray(event.timings))attempt.timings=event.timings;
+        if(Array.isArray(event.activity))attempt.activity=event.activity;
+        if(event.code==='access_disabled')attempt.activity=[];
+        if(Object.hasOwn(phases,event.stage)||event.stage==='discovery')attempt.stage=event.stage;
+        if(Number.isFinite(event.stage_seconds))attempt.stageSeconds=event.stage_seconds;
+        if(Number.isFinite(event.seconds))attempt.seconds=event.seconds;
+        throw Error(event.message);
+      }
+    }
+  }
+}
+byId('composer').oninput=updateForm;
+byId('composer').onsubmit=async event=>{
+  event.preventDefault();
+  if(controller||byId('send').disabled)return;
+  const previous=current;
+  const item={id:crypto.randomUUID(),question:question.value.trim(),model:config.model};
+  const data={question:item.question,public_metered:true};
+  if(config.standalone)data.web_search=byId('web').checked;
+  else data.request_review=byId('review').checked;
+  if(publicSite())data.skill_edits=browserEdits();
+  if(previous) {
+    item.parent=previous.id;
+    data.context=discussion(previous).filter(turn=>!turn.result.out_of_scope).slice(-contextLimit).map(publicTurn);
+  }
+  item.contextTurns=data.context?.length||0;
+  const attempt={mode:config.default_mode,web_search:data.web_search,timeline:[],activity:[]};
+  controller=new AbortController(); show(item);
+  const start=performance.now();
+  byId('phase').textContent='Checking topic'; byId('time').textContent='0 s';
+  const timer=setInterval(()=>byId('time').textContent=`${Math.floor((performance.now()-start)/1000)} s`,1000);
+  try {
+    const response=await post('/api/solo',data,controller.signal);
+    item.result=await readEvents(response,attempt);
+  } catch(error) {
+    item.error=controller.signal.aborted?'Stopped. Requests already sent may be billed.':error.message;
+    attempt.status??=controller.signal.aborted?'Stopped':'Response interrupted';
+  } finally {
+    clearInterval(timer); controller=null;
+    byId('draft').replaceChildren(); byId('packet').textContent='';
+    byId('approve').onclick=byId('decline').onclick=null;
+  }
+  if(item.error) {
+    show(previous,item.question); byId('error').textContent=item.error;
+    if(attempt.timeline.length||attempt.stage) {
+      attempt.seconds??=Number(((performance.now()-start)/1000).toFixed(1));
+      const button=byId('copy-error');
+      button.hidden=false;
+      button.onclick=()=>copy(button,['# FDE error report','## Question',item.question,
+        `## ${attempt.status} (partial usage)`,activityText({...item,result:attempt})].join('\n\n'));
+    }
+  } else {
+    runs.unshift(item); save(); show(item);
+  }
+};
+byId('stop').onclick=()=>controller?.abort();
+byId('new').onclick=byId('again').onclick=()=>show(null);
+byId('edit').onclick=()=>show(null,current.question);
+byId('remove').onclick=()=>{
+  const previous=discussion(current).at(-2);
+  for(const item of runs)if(item.parent===current.id)item.parent=current.parent;
+  runs.splice(runs.indexOf(current),1); save(); show(previous||null);
+};
+function download(filename,type,content) {
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(new Blob([content],{type}));
+  link.download=filename; link.click(); setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+}
+byId('download-json').onclick=()=>download('fde-result.json','application/json',JSON.stringify(current,null,2));
+byId('download').onclick=async event=>{
+  const button=event.currentTarget, item=current, area=byId('answer');
+  button.disabled=true;
+  try {
+    const figure=area.querySelector('.topology');
+    if(figure&&!await charts.get(figure))throw Error('The diagram is unavailable. Reload the page before exporting.');
+    if(current!==item)return;
+    const report=document.implementation.createHTMLDocument('Azure FDE');
+    const charset=report.createElement('meta'); charset.setAttribute('charset','utf-8');
+    report.head.prepend(charset);
+    const policy=report.createElement('meta'); policy.httpEquiv='Content-Security-Policy';
+    policy.content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+    report.head.append(policy);
+    const viewport=report.createElement('meta'); viewport.name='viewport'; viewport.content='width=device-width, initial-scale=1';
+    report.head.append(viewport);
+    const styles=report.createElement('style');
+    styles.textContent=document.querySelector('style').textContent+`
+      body { padding:32px 22px; max-width:1080px; margin:auto; background:var(--cp-surface) }
+      h1 { text-align:left; color:var(--cp-action); margin-bottom:12px }
+      .prompt { margin-bottom:24px }
+      .chart-scene,.prose .table-scroll,pre { max-height:none; overflow:visible }
+      .chart-scene>svg { width:100%!important; height:auto!important; max-height:85vh }
+      .topology { break-inside:avoid }
+      .references a { display:block; padding:6px 0; overflow-wrap:anywhere }
+      @media print { body { padding:0 } .topology { print-color-adjust:exact } .chart-scene>svg { max-height:65vh } }
+    `;
+    report.head.append(styles);
+    add(report.body,'h1','Azure FDE');
+    add(report.body,'p',item.question,'prompt').dir='auto';
+    const response=area.cloneNode(true);
+    response.querySelectorAll('button,.chart-controls,figcaption svg,a svg').forEach(node=>node.remove());
+    response.querySelectorAll('details').forEach(detail=>detail.open=true);
+    response.querySelectorAll('.references a').forEach(link=>{link.textContent=link.href;});
+    response.querySelectorAll('.chart-scene>svg').forEach(chart=>chart.removeAttribute('style'));
+    const images=new Map();
+    await Promise.all(Array.from(response.querySelectorAll('.component image'),async image=>{
+      const source=image.getAttribute('href');
+      if(!/^\/fde-azure2\/[a-z0-9_]+\.svg$/.test(source))throw Error('Invalid diagram icon.');
+      if(!images.has(source))images.set(source,fetch(source,{redirect:'error'}).then(async file=>{
+        if(!file.ok||file.headers.get('content-type')!=='image/svg+xml')throw Error('Diagram icon unavailable. Try downloading again.');
+        return 'data:image/svg+xml,'+encodeURIComponent(await file.text());
+      }));
+      image.setAttribute('href',await images.get(source));
+    }));
+    if(current!==item)return;
+    report.body.append(response);
+    download('fde-answer.html','text/html;charset=utf-8','<!doctype html>\n'+report.documentElement.outerHTML);
+  } catch(error) { byId('error').textContent=error.message; }
+  finally { button.disabled=false; }
+};
+function answerText(result,evidence=false) {
+  const lines=[verdict(result),''];
+  const sources=references(result);
+  if(isProse(result)) {
+    lines.push(result.text);
+    if(result.unmatched?.length)lines.push('',`Unverified references: ${result.unmatched.join(', ')}`);
+  } else {
+    const receipt=result.review;
+    const label=key=>decisionLabel(result,key);
+    for(const item of result.answers) {
+      const state=receipt.open?.includes(item.id)?'open':item.status;
+      const refs=sources.filter(([ref])=>item.passages?.includes(ref)).map(([ref])=>`[${ref}]`).join(' ');
+      lines.push(`### ${label(item.id)} (${state})`,[item.answer,refs].filter(Boolean).join(' '));
+      const cost=result.costs?.[item.id];
+      if(cost)lines.push(`Capacity only: ${cost.capacity_gb} GB, ${cost.days} days, ${cost.month_days}-day month.`,
+        `Hot: USD ${cost.base_usd} at ${cost.hot_rate}/GB-month. ${cost.tier}: USD ${cost.tier_usd} at ${cost.tier_rate}/GB-month.`,
+        `Early deletion included: USD ${cost.early_deletion_usd} (${cost.minimum_days}-day minimum).`,
+        `First day ${cost.tier} costs no more than Hot: ${cost.first_day_no_more_expensive??'never'}.`);
+      if(item.tradeoff)lines.push(...tradeoffLines(item.tradeoff));
+      lines.push('');
+    }
+    if(receipt.reason)lines.push(`Review: ${receipt.reason.replaceAll('_',' ')}`);
+    if(receipt.notice&&receipt.status!=='unreviewed')lines.push(receipt.notice);
+    if(receipt.reason!=='clarification')for(const value of result.missing_inputs||[])lines.push(`Missing input: ${value}`);
+    if(receipt.open?.length)lines.push(`Unresolved: ${receipt.open.map(label).join('; ')}`);
+    if(receipt.revise?.length)lines.push(`Needs revision: ${receipt.revise.map(label).join('; ')}`);
+    if(receipt.challenge)lines.push(`Reviewer: ${receipt.challenge}`);
+    if(receipt.action)lines.push(`Next check: ${receipt.action}`);
+  }
+  if(sources.length)lines.push('','## Sources');
+  for(const [ref,source] of sources) {
+    lines.push(`[${ref}] ${source.title}${source.quote?'':' (article only)'}`);
+    const url=sourceURL(source.url);
+    if(url)lines.push(url);
+    if(evidence&&source.quote)lines.push([source.header,source.quote].filter(Boolean).join('\n').replace(/^/gm,'> '));
+  }
+  return lines.join('\n').trim();
+}
+function activityText({model,result,contextTurns}) {
+  const {usage,seconds,timeline,activity}=result;
+  const lines=[`Model: ${model||'not recorded'} | Agent: Azure FDE`];
+  if(isResearch(result.mode)) {
+    lines.push(`Web IQ permission: ${result.web_search?'on':'off'}`);
+    if(usage?.web!=null)lines.push(webUsage(result));
+  }
+  if(contextTurns!=null)lines.push(`Prior turns supplied: ${contextTurns}`);
+  if(seconds!=null)lines.push(`Elapsed: ${seconds} s`);
+  if(result.code)lines.push(`Failure code: ${result.code}`);
+  if(result.providerCode)lines.push(`Azure error code: ${result.providerCode}`);
+  if(result.parameter)lines.push(`Rejected field: ${result.parameter}`);
+  if(result.stage)lines.push(`Last step: ${result.stage}${result.stageSeconds!=null?` (${result.stageSeconds} s)`:''}`);
+  if(usage)lines.push(`${result.status?'Calls started':'Calls'}: ${usage.lead} lead, ${usage.reviewer} reviewer, ${usage.tools} tools | ${result.status?'Reported tokens':'Tokens'}: ${usage.tokens??'unknown'}`);
+  if(result.lead_outputs?.length) {
+    const counts=result.lead_outputs.map(({used,limit},index)=>`#${index+1}: ${used??'unknown'}/${limit}`);
+    lines.push(`Lead output tokens (used/limit): ${counts.join(', ')}`);
+    if(isResearch(result.mode)) {
+      const totals=result.lead_outputs.map(entry=>entry.reasoning);
+      const complete=totals.length===usage?.lead&&totals.every(Number.isInteger);
+      lines.push(`Lead reasoning tokens: ${complete?totals.reduce((sum,value)=>sum+value,0):'unknown'}`);
+    }
+  }
+  if(result.timings?.length) {
+    lines.push('','## Stage timing');
+    for(const row of result.timings) {
+      const fields=[row.stage,`${row.ms} ms`];
+      if(row.stage==='lead') {
+        fields.push(`First event: ${row.first_event_ms??'unknown'} ms`,`First text: ${row.first_text_ms??'none'} ms`,
+          `Input: ${row.input??'unknown'}`,`Cached: ${row.cached??'unknown'}`,row.terminal||'no terminal event');
+        if(row.tool_free)fields.push('Tools off');
+        if(row.omitted_chars)fields.push(`Earlier context reduced by ${row.omitted_chars} characters`,
+          `${row.retained} retained passages, ${row.pinned} pinned`);
+      }
+      if(row.requested!=null)fields.push(`${row.requested} requested`);
+      if(row.interrupted)fields.push('Interrupted');
+      lines.push(fields.join(' / '));
+    }
+  }
+  if(timeline?.length)lines.push('','## Timeline',...timeline.map(event=>`${event.seconds}s  ${event.step}`));
+  lines.push('','## Tool activity');
+  if(!activity?.length)lines.push(usage?.tools===0?'No tools called.':'No tool details recorded.');
+  for(const [index,step] of (activity||[]).entries()) {
+    const origin=step.required?'Required':'Model choice';
+    lines.push('',`${index+1}. ${[step.tool,origin,step.status].filter(Boolean).join(' / ')}`);
+    if(step.dependency)lines.push(`Dependency: ${step.dependency}`);
+    if(step.recovery)lines.push('Evidence recovery');
+    if(step.skill)lines.push(`Guide: ${step.skill}`);
+    if(step.review_skill)lines.push(`Reviewer guide: ${step.review_skill}`);
+    if(step.research?.delivered) {
+      lines.push(researchSummary(step.research));
+      for(const [label,value] of researchFields(step.research,true))lines.push(`${label}: ${value}`);
+    }
+  }
+  return lines.join('\n');
+}
+function reportText(item) {
+  return ['# FDE troubleshooting report','## Question',item.question,'## Answer',answerText(item.result,true),
+          '## Run details',activityText(item)].join('\n\n');
+}
+const manualCopy=byId('manual-copy'), manualText=manualCopy.querySelector('textarea');
+byId('close-copy').onclick=()=>manualCopy.close();
+manualCopy.onclose=()=>{manualText.value='';};
+async function copy(button,text) {
+  const label=button.querySelector('span');
+  const original=label?.textContent;
+  button.disabled=true;
+  try {
+    await navigator.clipboard.writeText(text);
+    button.querySelector('svg').replaceWith(icon('check'));
+    if(label)label.textContent='Copied';
+    byId('copy-feedback').textContent=`${original||'Question'}: copied to clipboard`;
+    setTimeout(()=>{
+      button.querySelector('svg').replaceWith(icon(button.dataset.icon));
+      if(label)label.textContent=original;
+      button.disabled=false;
+      byId('copy-feedback').textContent='';
+    },1500);
+  } catch {
+    button.disabled=false;
+    manualText.value=text; manualCopy.showModal(); manualText.focus(); manualText.select();
+  }
+}
+byId('copy-question').onclick=event=>copy(event.currentTarget,current.question);
+byId('copy-answer').onclick=event=>copy(event.currentTarget,answerText(current.result));
+byId('copy-report').onclick=event=>copy(event.currentTarget,reportText(current));
+byId('copy-activity').onclick=event=>copy(event.currentTarget,activityText(current));
+for(const button of byId('examples').querySelectorAll('button'))button.onclick=()=>show(null,button.dataset.prompt);
+byId('menu').onclick=()=>navigation(byId('nav').hidden);
+byId('scrim').onclick=()=>navigation(false);
+compact.onchange=()=>navigation(!compact.matches);
+theme(); navigation(!compact.matches);
+fetch('/api/solo',{cache:'no-store'}).then(response=>{
+  if(!response.ok)throw Error();
+  return response.json();
+}).then(async data=>{
+  if(data.standalone)lexer=await import('/solo-markdown.js').then(module=>module.lexer).catch(()=>null);
+  config=data; byId('model').textContent=data.model;
+  byId('workspace-link').hidden=data.standalone;
+}).catch(()=>byId('cost').textContent='FDE is unavailable. Reload to reconnect.').finally(()=>{
+  const active=sessionStorage.getItem('fde-solo-current');
+  show(runs.find(item=>item.id===active)||null,question.value);
+  const requestedView=params.get('catalog');
+  if([...views].some(button=>button.dataset.view===requestedView)) {
+    view=requestedView;
+    byId('open-catalog').click();
+  }
+});
+</script>
+</body>
+</html>

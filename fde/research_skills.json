@@ -1,0 +1,67 @@
+{
+  "azure-compute-design": {
+    "version": 1,
+    "description": "Azure VMs, scale sets, containers, hosting plans, functions, autoscaling and Kubernetes placement.",
+    "instructions": "Identify the billable unit, scaling boundary, scheduler and failure domain. Check SKU and OS restrictions, deployment capacity during upgrades and zone placement. Separate a documented region listing from quota, allocated capacity and the ability to start an instance. Compare scale-in, cold-start and failover behavior with measured workload needs."
+  },
+  "azure-storage-design": {
+    "version": 2,
+    "description": "Azure Storage, files, objects, replication, lifecycle transitions and data protection.",
+    "instructions": "Separate read access, replication, deletion protection, retention and recovery. Verify account kind, namespace, protocol, tier and redundancy together. Trace private access and encryption dependencies after failover. For a tier comparison, look up access tiers, early deletion and proration before calculating. Separate retained capacity from additional billed days. Use supplied hypothetical rates as assumptions, never as retail evidence. State exclusions such as transactions, retrieval and transfer."
+  },
+  "azure-messaging-design": {
+    "version": 1,
+    "description": "Azure messaging, queues, streams, event routing, retries, partitions and consistency.",
+    "instructions": "Identify delivery and ordering scope, duplicate identity, partitioning and the failure point before or after acknowledgement. Check which settings require replacement versus an update, and what happens to in-flight work during migration. Test consumer idempotency, recovery and throughput independently of broker guarantees."
+  },
+  "azure-database-design": {
+    "version": 1,
+    "description": "Azure SQL, PostgreSQL, Cosmos DB, Azure Cache, transactional consistency and data design.",
+    "instructions": "Start with read and write patterns, transaction and partition boundaries, supported engine features and consistency requirements. Compare scaling limits and storage amplification, point-in-time recovery and regional continuity. Check whether a feature depends on the tier, API or deployment model. Give a migration and rollback proof without assuming production access."
+  },
+  "azure-governance-design": {
+    "version": 1,
+    "description": "Azure Policy, landing zones, management groups, governance, locks, compliant architectures and permissions.",
+    "instructions": "Separate resource hierarchy, control-plane permissions, data access and enforcement. Check scope inheritance, exclusions, timing, existing-resource treatment and the identity required for remediation. Distinguish a documented option from an observed policy assignment. Recommend a limited, reversible validation before rollout."
+  },
+  "azure-migration-design": {
+    "version": 1,
+    "description": "Modernization, migration waves, compatibility, cutover, hybrid and cross-cloud dependencies.",
+    "instructions": "Map current dependencies to target capabilities and document semantic differences. Verify platform compatibility, temporary coexistence, data movement, identity, routing and DNS constraints. Identify a reversible pilot and evidence to advance or revert at each step, including who owns data written after cutover."
+  },
+  "azure-operations-design": {
+    "version": 1,
+    "description": "Azure Monitor, observability, telemetry, incident response, SLOs, log retention and alert routing.",
+    "instructions": "Define a measurable user journey, denominator and time window. Trace telemetry from application and platform to collection, retention, query and action group. Verify sampling and billing assumptions and how loss of the monitoring path is detected. Never infer that an absence of telemetry proves success."
+  },
+  "network-path": {
+    "version": 1,
+    "description": "Private connectivity, latency, transit, routing, shared DNS, multicloud and network dependencies.",
+    "instructions": "Trace the application path in both directions. Distinguish provisionable objects from supported connections and from reachable workloads. For shared DNS, compare namespace ownership, linked networks, forwarding and failure impact. For cross-provider links check both providers' location tables, native managed options and alternatives. Use official references for the other provider. Separate throughput, availability and latency. Use route-specific evidence for measured RTT; otherwise give an end-to-end measurement plan including peak and failure paths. Never substitute an unrelated SLA or an Azure-only RTT matrix."
+  },
+  "cost-estimate": {
+    "version": 2,
+    "description": "Prices, billing units, estimates, data transfer, SKUs and commercial assumptions.",
+    "instructions": "For supplied rates, use the stated assumptions and cite the official billing rules, including minimum periods, proration and exclusions. For current prices use official rates or the retail tool, not a Learn overview. Confirm product, location, tier, currency, billing unit, scale and period. Compare the same usage across alternatives, test the crossover and round once. Do not double-count included traffic. Verify gateways and adjacent charges separately. Name exclusions, missing inputs and whether the amount is a subtotal or a full bill. Never infer availability from a price."
+  },
+  "service-eligibility": {
+    "version": 1,
+    "description": "Discover a service and verify current regional availability, provider, release stage, limits, quota and exceptions.",
+    "instructions": "Search the owning service, not only the surrounding architecture. Prefer the specific current availability table and restriction over examples. Preserve headings, provider columns and exceptions. Separate preview from GA. Separate resource placement from access scope. Distinguish per-resource, network, subscription, region and tenant limits; an omitted limit does not mean unlimited. Do not infer the customer's available quota."
+  },
+  "reliability-review": {
+    "version": 1,
+    "description": "Availability design, failover, backup, RTO, RPO, recovery assumptions and service commitments.",
+    "instructions": "Identify the failure domain and critical user journey. Separate durability, availability, deletion recovery and continuity. Verify exclusions, replication lag, failover ownership and readiness of every dependency. Recommend observable recovery and restore tests with a denominator and time window. Never claim an untested recovery target has been achieved."
+  },
+  "identity-boundaries": {
+    "version": 1,
+    "description": "Entra access, workload identities, role scope, authorization and private service integration.",
+    "instructions": "Distinguish human and workload identity, control and data plane, application and delegated access. Trace trust, token audience, role scope, network path and revocation separately. Use documentation to establish possible behavior, not actual assignments. Do not collect credentials, request broad access, or imply a permission change."
+  },
+  "architecture-tradeoffs": {
+    "version": 1,
+    "description": "Evaluate alternative designs, dependencies, migration feasibility and safe rollout options.",
+    "instructions": "Start with the intended outcome and hard constraints. Compare reuse and replacement under the same criteria. Follow downstream costs, temporary overlap and operational ownership, and state what would reverse the recommendation. Name the smallest discriminating proof before any change. Distinguish a proposal from tested infrastructure."
+  }
+}

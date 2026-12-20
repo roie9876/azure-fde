@@ -1,0 +1,14 @@
+agent-framework-core==1.27.0
+agent-framework-openai==1.18.2
+aiohttp<4,>=3.12
+azure-identity<2,>=1.21
+fastapi<1,>=0.116
+httpx<1,>=0.28
+jsonschema<5,>=4.22
+lxml<7,>=5.3
+mcp<2,>=1.23
+openai<3,>=2.15
+pydantic<3,>=2.11
+python-dotenv<2,>=1.1
+PyYAML<7,>=6.0.2
+uvicorn<1,>=0.35

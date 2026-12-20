@@ -1,0 +1,76 @@
+"""Offline contract checks for the public application and deployment."""
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import quote
+
+import httpx
+
+from fde.runtime import SourceError, public_question
+from research import agent, app_service, topology
+
+
+class PublicAgent(unittest.IsolatedAsyncioTestCase):
+    async def test_site(self):
+        host = 'example.azurewebsites.net'
+        settings = dict(WEBSITE_HOSTNAME=host, FDE_AUTH_MODE='public', FDE_MANAGED_IDENTITY='1',
+                        FDE_RUN_LIVE='1', FDE_SCOPES='chat', OTEL_SDK_DISABLED='true',
+                        FDE_ACCOUNT='example', FDE_DEPLOYMENT='gpt-5.4-mini', FDE_PUBLIC_DAILY_TURNS='1')
+
+        async def answer(model, question, **options):
+            self.assertTrue(options['focused'])
+            self.assertFalse(options['web'])
+            return dict(text='Synthetic answer.', citations={}, activity=[], usage=options['trace'].usage)
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, settings, clear=True), \
+                patch.object(app_service, 'USAGE', Path(directory)), patch.object(agent, 'run', answer):
+            for unlimited in (False, True):
+                os.environ['FDE_PUBLIC_UNLIMITED'] = '1' if unlimited else '0'
+                app = app_service.create_app()
+                async with app.router.lifespan_context(app), httpx.AsyncClient(
+                        base_url=f'https://{host}', transport=httpx.ASGITransport(app=app),
+                        headers={'x-fde': 'workspace', 'origin': f'https://{host}'}) as client:
+                    page = (await client.get('/')).raise_for_status().text
+                    self.assertIn('Azure FDE', page)
+                    self.assertNotIn('id="confirm"', page)
+                    for route in ('/healthz', '/icons.svg', '/api/solo/skills', '/fde-layout.js',
+                                  '/fde-topology.js', '/fde-azure2/vm.svg', '/solo-markdown.js'):
+                        (await client.get(route)).raise_for_status()
+                    config = (await client.get('/api/solo')).raise_for_status().json()
+                    self.assertEqual(config['public_daily_turns'], None if unlimited else 1)
+                    self.assertEqual(config['research']['max_web'], 0)
+                    self.assertEqual((await client.get('/api/solo', headers={'origin': 'https://example.org'})).status_code, 403)
+                    request = dict(question='What is Azure Storage?', public_metered=True)
+                    blocked = await client.post('/api/solo', json=dict(request, web_search=True))
+                    self.assertEqual(blocked.status_code, 422)
+                    result = (await client.post('/api/solo', json=request)).raise_for_status().json()
+                    self.assertEqual(result['text'], 'Synthetic answer.')
+                    again = await client.post('/api/solo', json=request)
+                    self.assertEqual(again.status_code, 200 if unlimited else 429)
+
+    def test_public_content(self):
+        with self.assertRaises(SourceError):
+            public_question('Use my customer email: example@example.org')
+        invalid = 'Recommendation.\n```fde-topology\n{"nodes":[],"edges":[]}\n```'
+        self.assertEqual(topology.extract(invalid), ('Recommendation.', {'topology_error': True}))
+
+    def test_portal_delivery(self):
+        root = Path(__file__).resolve().parents[1]
+        template = json.loads((root / 'infra/azuredeploy.json').read_text())
+        package = template['variables']['packageUri']
+        self.assertTrue(package.endswith('/infra/fde.zip'))
+        self.assertTrue((root / 'infra/fde.zip').is_file())
+        remote = package.removesuffix('fde.zip') + 'azuredeploy.json'
+        self.assertIn('https://portal.azure.com/#create/Microsoft.Template/uri/' + quote(remote, safe=''),
+                      (root / 'README.md').read_text())
+        self.assertEqual(template['parameters']['dailyTurns']['defaultValue'], 10)
+        resources = {item['type']: item for item in template['resources']}
+        self.assertIn('Microsoft.CognitiveServices/accounts/projects', resources)
+        self.assertIn('Microsoft.CognitiveServices/accounts/deployments', resources)
+        publish = resources['Microsoft.Web/sites/extensions']
+        self.assertIn('onedeploy', publish['name'])
+        self.assertEqual(publish['properties'], {'type': 'zip', 'packageUri': "[variables('packageUri')]"})
