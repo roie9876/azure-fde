@@ -1,0 +1,59 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+
+name: azure-fde-hosted
+services:
+    fde-background-pilot:
+        project: ./.fde/worker
+        host: azure.ai.agent
+        language: python
+        uses:
+            - project
+        agentEndpoint:
+            protocols:
+                - invocations
+        codeConfiguration:
+            dependencyResolution: remote_build
+            entryPoint: main.py
+            runtime: python_3_13
+        container:
+            resources:
+                cpu: "1"
+                memory: 2Gi
+        description: Research public or synthetic Azure architecture questions using Microsoft Learn and return verified citations to the FDE gateway.
+        environmentVariables:
+            - name: FDE_AUTH_MODE
+              value: foundry-pilot
+            - name: FDE_MANAGED_IDENTITY
+              value: "1"
+            - name: FDE_PILOT_LIVE
+              value: "1"
+            - name: FDE_RUN_LIVE
+              value: "1"
+            - name: FDE_SCOPES
+              value: chat
+            - name: FDE_PILOT_ATTACHMENTS
+              value: "1"
+            - name: FDE_TRACE_METADATA
+              value: "1"
+            - name: OTEL_SDK_DISABLED
+              value: "false"
+            - name: OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
+              value: "false"
+            - name: FDE_PILOT_ACCOUNT
+              value: ${AZURE_AI_ACCOUNT_NAME}
+            - name: FDE_PILOT_DEPLOYMENT
+              value: ${AZURE_AI_MODEL_DEPLOYMENT_NAME}
+            - name: FDE_JOB_ACCOUNT
+              value: ${FDE_JOB_ACCOUNT}
+            - name: FDE_VAULT
+              value: ${FDE_VAULT}
+        kind: hosted
+        name: fde-background-pilot
+        protocols:
+            - protocol: invocations
+              version: 2.0.0
+    project:
+        host: azure.ai.project
+        endpoint: ${AZURE_AI_PROJECT_ENDPOINT}
+infra:
+    provider: microsoft.foundry

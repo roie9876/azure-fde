@@ -1,0 +1,5 @@
+azure-ai-agentserver-invocations==1.1.0
+azure-ai-agentserver-core==2.1.0
+azure-keyvault-secrets>=4.9,<5
+azure-monitor-opentelemetry-exporter==1.0.0b61
+opentelemetry-sdk>=1.36,<2

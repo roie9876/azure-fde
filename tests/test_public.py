@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import quote
+from zipfile import ZipFile
 
 import httpx
 
@@ -58,19 +58,30 @@ class PublicAgent(unittest.IsolatedAsyncioTestCase):
         invalid = 'Recommendation.\n```fde-topology\n{"nodes":[],"edges":[]}\n```'
         self.assertEqual(topology.extract(invalid), ('Recommendation.', {'topology_error': True}))
 
-    def test_portal_delivery(self):
+    def test_hosted_delivery(self):
         root = Path(__file__).resolve().parents[1]
         template = json.loads((root / 'infra/azuredeploy.json').read_text())
-        package = template['variables']['packageUri']
-        self.assertTrue(package.endswith('/infra/fde.zip'))
-        self.assertTrue((root / 'infra/fde.zip').is_file())
-        remote = package.removesuffix('fde.zip') + 'azuredeploy.json'
-        self.assertIn('https://portal.azure.com/#create/Microsoft.Template/uri/' + quote(remote, safe=''),
-                      (root / 'README.md').read_text())
         self.assertEqual(template['parameters']['dailyTurns']['defaultValue'], 10)
+        self.assertEqual(set(template['outputs']), {'config'})
         resources = {item['type']: item for item in template['resources']}
         self.assertIn('Microsoft.CognitiveServices/accounts/projects', resources)
         self.assertIn('Microsoft.CognitiveServices/accounts/deployments', resources)
-        publish = resources['Microsoft.Web/sites/extensions']
-        self.assertIn('onedeploy', publish['name'])
-        self.assertEqual(publish['properties'], {'type': 'zip', 'packageUri': "[variables('packageUri')]"})
+        self.assertIn('Microsoft.CognitiveServices/accounts/projects/connections', resources)
+        runtime = next(item['properties']['template']['resources'] for item in template['resources']
+                       if item['type'] == 'Microsoft.Resources/deployments' and 'fde-runtime-' in item['name'])
+        settings = {item['type']: item.get('properties', {}) for item in runtime}
+        for kind in ('Microsoft.KeyVault/vaults', 'Microsoft.Storage/storageAccounts'):
+            self.assertEqual(settings[kind]['publicNetworkAccess'], 'Enabled')
+            self.assertEqual(settings[kind]['networkAcls']['defaultAction'], 'Allow')
+        self.assertEqual(settings['Microsoft.Storage/storageAccounts/blobServices/containers']['publicAccess'], 'None')
+        self.assertTrue(settings['Microsoft.KeyVault/vaults']['enableRbacAuthorization'])
+        self.assertFalse(settings['Microsoft.Storage/storageAccounts']['allowSharedKeyAccess'])
+        self.assertFalse(settings['Microsoft.Storage/storageAccounts']['allowBlobPublicAccess'])
+        with ZipFile(root / 'infra/fde.zip') as web:
+            self.assertIn('pilot/remote.py', web.namelist())
+            self.assertNotIn('hosted/worker.py', web.namelist())
+        site = (root / 'infra/modules/app-service.bicep').read_text()
+        self.assertIn('pilot.app:create_app', site)
+        self.assertIn('@Microsoft.KeyVault(', site)
+        self.assertNotIn('ApplicationInsightsAgent_EXTENSION_VERSION', site)
+        self.assertNotIn('FDE_ACCOUNT', site)

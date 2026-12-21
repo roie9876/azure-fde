@@ -106,8 +106,15 @@ def permitted():
             and not os.getenv('WEBSITE_HOSTNAME'))
 
 
+def hosted_worker():
+    return (os.getenv('FDE_AUTH_MODE') == 'foundry-pilot' and os.getenv('FDE_MANAGED_IDENTITY') == '1'
+            and os.getenv('FDE_PILOT_LIVE') == '1' and os.getenv('FDE_SCOPES') == 'chat'
+            and os.getenv('FOUNDRY_AGENT_NAME') == 'fde-background-pilot' and bool(os.getenv('FOUNDRY_AGENT_ID'))
+            and not os.getenv('WEBSITE_HOSTNAME') and not os.getenv('CONTAINER_APP_NAME'))
+
+
 def browser_permitted():
-    return permitted() or (references.research_allowed() and app_service.active())
+    return permitted() or (references.research_allowed() and (app_service.active() or hosted_worker()))
 
 
 def editor_book(focus):

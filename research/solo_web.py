@@ -28,10 +28,12 @@ LegacyMode = Literal["structured", "simplified", "research"]
 Mode = Literal[LegacyMode, "focused"]
 RESEARCH_MODES = ("research", "focused")
 ATTACHMENT_MIB = 10
+ATTACHMENT_MAX_FILES = 5
 ATTACHMENT_BYTES = ATTACHMENT_MIB * 1024 * 1024
 ATTACHMENT_ENCODED_BYTES = 4 * ((ATTACHMENT_BYTES + 2) // 3)
-ATTACHMENT_REQUEST_BYTES = ATTACHMENT_ENCODED_BYTES + 1024 * 1024
+ATTACHMENT_REQUEST_BYTES = ATTACHMENT_ENCODED_BYTES + 4 * (ATTACHMENT_MAX_FILES - 1) + 1024 * 1024
 ATTACHMENT_SIGNATURES = {'application/pdf': b'%PDF-', 'image/png': b'\x89PNG\r\n\x1a\n', 'image/jpeg': b'\xff\xd8\xff'}
+ATTACHMENT_FIELDS = {'attachments', 'public_attachment', 'attachment_type', 'attachment_data'}
 
 
 def question_references(question):
@@ -60,20 +62,42 @@ def question_references(question):
     return clean, tuple(links)
 
 
-def attachment_part(media_type, encoded):
-    if (not isinstance(media_type, str) or media_type not in ATTACHMENT_SIGNATURES
-            or not isinstance(encoded, str) or len(encoded) > ATTACHMENT_ENCODED_BYTES):
-        raise HTTPException(422, f'Attach one PDF, PNG, or JPEG up to {ATTACHMENT_MIB} MiB.')
-    try:
-        raw = base64.b64decode(encoded, validate=True)
-    except (ValueError, binascii.Error):
-        raise HTTPException(422, 'The attachment could not be decoded.') from None
-    if len(raw) > ATTACHMENT_BYTES or not raw.startswith(ATTACHMENT_SIGNATURES[media_type]):
-        raise HTTPException(422, 'The attachment size or file type is invalid.')
-    uri = f'data:{media_type};base64,{encoded}'
-    if media_type == 'application/pdf':
-        return dict(type='input_file', filename='attachment.pdf', file_data=uri)
-    return dict(type='input_image', detail='auto', image_url=uri)
+def pop_attachments(payload):
+    if not isinstance(payload, dict) or payload.pop('public_attachment', None) is not True:
+        raise HTTPException(422, 'Confirm that all attachments are public or synthetic.')
+    if 'attachments' in payload:
+        files = payload.pop('attachments')
+        if 'attachment_type' in payload or 'attachment_data' in payload:
+            raise HTTPException(422, 'Use only one attachment format.')
+    else:
+        files = [dict(type=payload.pop('attachment_type', None), data=payload.pop('attachment_data', None))]
+    if not isinstance(files, list) or not 1 <= len(files) <= ATTACHMENT_MAX_FILES:
+        raise HTTPException(422, f'Attach between 1 and {ATTACHMENT_MAX_FILES} files.')
+    parts = []
+    total = 0
+    for index, item in enumerate(files, 1):
+        if not isinstance(item, dict) or item.keys() != {'type', 'data'}:
+            raise HTTPException(422, f'Invalid attachment {index}.')
+        media_type, encoded = item['type'], item['data']
+        if (not isinstance(media_type, str) or media_type not in ATTACHMENT_SIGNATURES
+                or not isinstance(encoded, str) or len(encoded) > ATTACHMENT_ENCODED_BYTES):
+            raise HTTPException(422, f'Attachment {index} must be a PDF, PNG, or JPEG up to {ATTACHMENT_MIB} MiB.')
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error):
+            raise HTTPException(422, f'Attachment {index} could not be decoded.') from None
+        total += len(raw)
+        if total > ATTACHMENT_BYTES:
+            raise HTTPException(422, f'Attachments must total at most {ATTACHMENT_MIB} MiB.')
+        if not raw.startswith(ATTACHMENT_SIGNATURES[media_type]):
+            raise HTTPException(422, f'Attachment {index} does not match its file type.')
+        uri = f'data:{media_type};base64,{encoded}'
+        if media_type == 'application/pdf':
+            filename = 'attachment.pdf' if len(files) == 1 else f'attachment-{index}.pdf'
+            parts.append(dict(type='input_file', filename=filename, file_data=uri))
+        else:
+            parts.append(dict(type='input_image', detail='auto', image_url=uri))
+    return parts
 
 
 class PublicRequest(BaseModel, extra="forbid", strict=True, str_strip_whitespace=True):
@@ -180,36 +204,7 @@ def create_app(model, *, app_service=None):
     return app
 
 
-def register(app, model, chat_allowed, *, standalone=False, site=None):
-    pending = {}
-    running = asyncio.Lock()
-    public_slots = asyncio.BoundedSemaphore(2)
-
-    class PublicTurnResponse(StreamingResponse):
-        async def __call__(self, scope, receive, send):
-            if public_slots.locked():
-                response = JSONResponse({'detail': 'Both FDE question slots are busy. Please try again shortly.'},
-                                        status_code=429)
-                await response(scope, receive, send)
-                return
-            async with public_slots:
-                await asyncio.to_thread(site.reserve)
-                try:
-                    await super().__call__(scope, receive, send)
-                finally:
-                    await self.body_iterator.aclose()
-
-    def enabled():
-        try:
-            solo.check_access()
-        except ModelUnavailable:
-            return False
-        return chat_allowed()
-
-    def require_access():
-        if not enabled():
-            raise HTTPException(403, "FDE access is disabled.")
-
+def register_pages(app, require_access, *, standalone, local_edits=None):
     @app.get("/solo")
     def page():
         require_access()
@@ -245,27 +240,60 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
         @app.get("/api/solo/skills")
         async def skills():
             require_access()
-            return local_skills.catalog()
+            return local_skills.catalog({} if local_edits is None else None)
 
         @app.post("/api/solo/skills/{name}")
         async def edit_skill(name: str, change: local_skills.Change):
             require_access()
-            guide = local_skills.catalog().get(name)
+            guide = (await skills()).get(name)
             if not guide:
                 raise HTTPException(404, "Skill unavailable.")
             if not guide['editable']:
                 raise HTTPException(403, "Pinned guides are read-only.")
             if guide['revision'] != change.revision:
                 raise HTTPException(409, "Skill changed. Reload the latest version before saving.")
-            if site:
+            if local_edits is None:
                 return dict(guide, **change.content.model_dump(), custom=True) if change.content else guide
-            if running.locked():
+            if local_edits.locked():
                 raise HTTPException(409, "Wait for the current answer before saving changes.")
             try:
                 local_skills.save(name, change)
             except OSError:
                 raise HTTPException(503, "Unable to save skill edits.") from None
             return local_skills.catalog()[name]
+
+
+def register(app, model, chat_allowed, *, standalone=False, site=None):
+    pending = {}
+    running = asyncio.Lock()
+    public_slots = asyncio.BoundedSemaphore(2)
+
+    class PublicTurnResponse(StreamingResponse):
+        async def __call__(self, scope, receive, send):
+            if public_slots.locked():
+                response = JSONResponse({'detail': 'Both FDE question slots are busy. Please try again shortly.'},
+                                        status_code=429)
+                await response(scope, receive, send)
+                return
+            async with public_slots:
+                await asyncio.to_thread(site.reserve)
+                try:
+                    await super().__call__(scope, receive, send)
+                finally:
+                    await self.body_iterator.aclose()
+
+    def enabled():
+        try:
+            solo.check_access()
+        except ModelUnavailable:
+            return False
+        return chat_allowed()
+
+    def require_access():
+        if not enabled():
+            raise HTTPException(403, "FDE access is disabled.")
+
+    register_pages(app, require_access, standalone=standalone, local_edits=None if site else running)
 
     @app.get("/api/solo")
     def config():
@@ -278,6 +306,7 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
                             research=dict(max_calls=agent.MAX_CALLS, max_tools=agent.MAX_TOOLS, max_web=0 if site else agent.MAX_WEB_CALLS))
             if os.getenv('FDE_ATTACHMENTS') == '1':
                 settings['attachment_max_bytes'] = ATTACHMENT_BYTES
+                settings['attachment_max_files'] = ATTACHMENT_MAX_FILES
         return settings
 
     @app.get("/api/solo/capabilities")
@@ -446,16 +475,13 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
             body.extend(chunk)
         try:
             payload = json.loads(body)
-            if not isinstance(payload, dict) or payload.pop('public_attachment', None) is not True:
-                raise ValueError
-            media_type = payload.pop('attachment_type', None)
-            encoded = payload.pop('attachment_data', None)
+            attachments = pop_attachments(payload)
             data = (PublicSiteQuestion if site else FocusedQuestion).model_validate(payload)
         except (ValueError, RecursionError, ValidationError):
-            raise HTTPException(422, 'Submit an Azure question and confirm the attachment is public or synthetic.') from None
+            raise HTTPException(422, 'Submit an Azure question and confirm all files are public or synthetic.') from None
         if data.web_search or data.request_review:
             raise HTTPException(422, 'Attachments cannot be used with Web IQ or independent review.')
-        return await submit(data, attachment_part(media_type, encoded))
+        return await submit(data, attachments)
 
     async def submit(data, attachment=None):
         require_access()

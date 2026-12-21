@@ -170,7 +170,10 @@ def response_options(deployment, tools=None, *, choice="required"):
 
 
 def check_access():
-    if not (fde_public.browser_permitted() and os.getenv("FDE_RUN_LIVE") == "1" and os.getenv("OTEL_SDK_DISABLED") == "true"):
+    metadata_only = (fde_public.hosted_worker() and os.getenv('FDE_TRACE_METADATA') == '1'
+                     and os.getenv('OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT') == 'false')
+    if not (fde_public.browser_permitted() and os.getenv("FDE_RUN_LIVE") == "1"
+            and (os.getenv("OTEL_SDK_DISABLED") == "true" or metadata_only)):
         raise ModelUnavailable("Live FDE requires explicit public research access and telemetry disabled.")
 
 

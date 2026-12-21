@@ -18,12 +18,14 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install packaging -r requirements.txt -r pilot/requirements.txt
       - run: npm ci --ignore-scripts
+      - run: python -B infra/package.py --agent
       - run: python -m unittest discover -s tests -v
       - run: python infra/package.py --check infra/fde.zip
-      - name: Check generated Portal template
+      - name: Check Bicep templates
         run: |
           az bicep install --version v0.44.1
           az bicep build --file infra/azuredeploy.bicep
+          az bicep build --file infra/gateway.bicep --stdout >/dev/null
           git diff --exit-code -- infra/azuredeploy.json

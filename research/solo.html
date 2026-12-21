@@ -135,6 +135,15 @@ textarea { display:block; width:100%; border:1px solid var(--cp-border); border-
 #question { border:0; padding:0; font-size:16px; min-height:86px; max-height:45vh; outline:none }
 textarea::placeholder { color:var(--cp-text-soft) }
 #controls { font-size:13px; margin-top:8px; gap:10px 18px }
+#attachment-selection { margin-top:10px; border-top:1px solid var(--cp-border); font-size:13px }
+#attachment-list { list-style:none; padding:0; margin:4px 0; max-height:min(190px,24vh); overflow:auto }
+#attachment-list li { min-width:0; gap:6px }
+#attachment-list .grow { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+#attachment-list small { flex:none }
+#attachment-selection label { min-width:0; margin:6px 0 }
+#attachment-summary { color:var(--cp-text-muted) }
+#input-check { margin:12px 0; padding:10px 14px; border-left:3px solid var(--cp-action); background:var(--cp-selection); font-size:14px; overflow-wrap:anywhere }
+#input-check p { margin:0 }
 #web-notice { display:block; color:var(--cp-text-muted); margin-top:8px }
 input { margin:0; width:16px; height:16px; flex:none }
 #send { margin-left:auto }
@@ -397,19 +406,23 @@ pre { font-family:Consolas,"Courier New",Courier,monospace; max-height:32vh; ove
       </div>
       <div id="editor">
         <h1 data-icon="workspace">What Azure decision are you weighing?</h1>
+        <div id="input-check" role="status" hidden></div>
         <form id="composer">
           <textarea id="question" aria-label="Azure or Microsoft question" aria-describedby="cost" placeholder="Ask about Azure or Microsoft..." maxlength="4000" rows="4" dir="auto" required></textarea>
           <div class="row wrap" id="controls">
-            <input id="attachment-file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" hidden>
-            <button type="button" id="attach" data-icon="paperclip" title="Attach a PDF, PNG, or JPEG" aria-label="Attach a file" hidden></button>
+            <input id="attachment-file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" multiple hidden>
+            <button type="button" id="attach" data-icon="paperclip" title="Attach PDFs, PNGs, or JPEGs" aria-label="Attach files" hidden></button>
             <label id="web-choice" hidden><input type="checkbox" id="web" aria-describedby="web-notice" autocomplete="off">Allow Web IQ</label>
             <label id="review-choice" hidden title="Review the proposed decisions before approving a separately metered model call"><input type="checkbox" id="review">Offer independent review</label>
             <button id="send" class="primary" data-icon="send-horizontal" title="Submit one metered Azure question" disabled><span>Ask</span></button>
           </div>
-          <div class="row wrap" id="attachment-selection" hidden>
-            <small id="attachment-name" style="overflow-wrap:anywhere;min-width:0"></small>
-            <button type="button" id="remove-attachment" data-icon="trash-2" title="Remove attachment" aria-label="Remove attachment"></button>
-            <label><input id="attachment-consent" type="checkbox" autocomplete="off"> Public or synthetic file only</label>
+          <div id="attachment-selection" hidden>
+            <ol id="attachment-list" aria-label="Attached files"></ol>
+            <div class="row wrap">
+              <label class="grow"><input id="attachment-consent" type="checkbox" autocomplete="off"> All files are public or synthetic</label>
+              <small id="attachment-summary" role="status"></small>
+              <button type="button" class="icon" id="remove-attachment" data-icon="trash-2" title="Remove all attachments" aria-label="Remove all attachments"></button>
+            </div>
           </div>
           <small id="web-notice" hidden>Web IQ is separately metered. Public search terms may leave the Azure compliance boundary.</small>
         </form>
@@ -474,7 +487,7 @@ const labels = {reviewed:'Reviewed', conditional:'Conditional', unreviewed:'Prov
 const phases = {scope:'Checking topic',lead:'Considering the question', plan_design:'Planning decisions', load_skill:'Reading design guidance',
   tools:'Consulting sources', validation:'Checking the answer',
   search_docs:'Finding Microsoft Learn guides', search_web:'Searching with Web IQ', read_doc:'Reading Microsoft Learn',
-  writing:'Writing the response',
+  writing:'Writing the response', throttled:'Waiting for model capacity',
   list_skills:'Selecting guidance', consult_learn:'Consulting Microsoft Learn', read_official:'Reading sources',
   search_official:'Finding sources', find_meters:'Finding price meters', retail_price:'Checking prices',
   review_design:'Validating the answer', reviewer:'Reviewing the evidence'};
@@ -498,7 +511,8 @@ if(params.has('mode')) {
 }
 const isResearch=value=>value==='research'||value==='focused';
 const isProse=result=>typeof result.text==='string';
-let config, current, controller, lexer;
+let config, current, controller, lexer, pilot;
+let selectedFiles=[];
 
 function icon(name) {
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -761,7 +775,7 @@ function historyList() {
     const button=add(recent,'button','');
     button.append(icon('message-square-text'));
     const text=add(button,'span',turns[0].question,'truncate');
-    const summary=item.rating||(turns.length>1?`${turns.length} turns`:verdict(item.result,true));
+    const summary=item.model==='Offline pilot'?'Offline check':item.rating||(turns.length>1?`${turns.length} turns`:verdict(item.result,true));
     add(text,'small',summary,'truncate');
     button.title=item.question; button.disabled=!!controller;
     button.setAttribute('aria-current',String(turns.includes(current)));
@@ -1033,23 +1047,22 @@ function earlierTurns(item) {
   });
 }
 function updateForm() {
-  const file=byId('attachment-file').files[0];
+  const hasFiles=selectedFiles.length>0;
   byId('attach').hidden=!config?.attachment_max_bytes;
-  byId('attach').disabled=!!controller;
-  byId('remove-attachment').disabled=!!controller;
-  byId('attachment-selection').hidden=!file;
-  byId('attachment-name').textContent=file?.name||'';
+  byId('attach').disabled=!!controller||selectedFiles.length>=(config?.attachment_max_files??1);
+  byId('attachment-selection').hidden=!hasFiles;
   byId('review-choice').hidden=byId('review').disabled=!config||config.standalone;
-  byId('web-choice').hidden=byId('web').disabled=!config?.standalone||publicSite()||!!file;
+  byId('web-choice').hidden=byId('web').disabled=!config?.standalone||publicSite()||hasFiles;
   if(byId('web').disabled)byId('web').checked=false;
   byId('web-notice').hidden=byId('web').disabled||!byId('web').checked;
-  byId('send').disabled=!config||!!controller||!question.value.trim()||!!file&&!byId('attachment-consent').checked;
+  byId('send').disabled=!config||!!controller||!question.value.trim()||hasFiles&&!byId('attachment-consent').checked;
   byId('count').textContent=`${question.value.length.toLocaleString()} / 4,000`;
   if(config) {
     const count=Math.min(contextLimit,discussion(current).filter(turn=>!turn.result?.out_of_scope).length);
     const extra=!config.standalone?' + 1 optional review':byId('web').checked?` + ${config.research.max_web} web calls`:'';
     const budget=config.public_daily_turns?`${config.public_daily_turns} shared turns per UTC day`:`Up to ${config.max_calls} model calls per turn${extra}`;
-    byId('cost').textContent=`Metered Azure OpenAI / ${budget}`+(count?` / ${count} prior turn${count===1?'':'s'}`:'');
+    byId('cost').textContent=config.offline?'No AI model connected. Files are checked, not analyzed.':
+      `Metered Azure OpenAI / ${budget}`+(count?` / ${count} prior turn${count===1?'':'s'}`:'');
   }
 }
 function comparison(open) {
@@ -1076,6 +1089,11 @@ for(const button of byId('rating').querySelectorAll('button'))button.onclick=()=
   save(); historyList(); comparison(true);
 };
 function show(item,draft='') {
+  byId('input-check').hidden=true;
+  if(item?.result&&item.model==='Offline pilot') {
+    draft=draft||item.question;
+    item=null;
+  }
   current=item;
   if(compact.matches) navigation(false);
   byId('editor').hidden=!!controller; byId('pane').classList.toggle('blank',!item);
@@ -1091,7 +1109,7 @@ function show(item,draft='') {
   question.value=draft; question.rows=item?2:4;
   question.placeholder=item&&!item.result?.out_of_scope?'Ask a follow-up or add missing details...':'Ask about Azure or Microsoft...';
   question.setAttribute('aria-label',item?'Follow-up question':'Azure or Microsoft question');
-  byId('send').querySelector('span').textContent=item?'Reply':'Ask';
+  byId('send').querySelector('span').textContent=config?.offline?'Check inputs':item?'Reply':'Ask';
   byId('review').checked=byId('web').checked=false;
   if(item) {
     byId('prompt').textContent=item.question;
@@ -1143,15 +1161,18 @@ function review(event) {
   byId('decline').onclick=()=>decide(false);
   byId('approval').scrollIntoView({block:'nearest'});
 }
-async function readEvents(response,attempt) {
+async function* streamEvents(response) {
   const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer='';
   for(;;) {
     const {value,done}=await reader.read();
     if(done)throw Error('Connection closed before the answer arrived.');
     const lines=(buffer+value).split('\n'); buffer=lines.pop();
-    for(const line of lines) {
-      const event=JSON.parse(line);
+    for(const line of lines)yield JSON.parse(line);
+  }
+}
+async function readEvents(events,attempt) {
+    for await(const event of events) {
       if(event.type==='progress') {
         if(Object.hasOwn(phases,event.step))attempt.timeline.push({step:event.step,seconds:event.seconds});
         if(event.completed_tools?.length) {
@@ -1160,7 +1181,7 @@ async function readEvents(response,attempt) {
         }
         attempt.usage=event.usage;
         const label=phases[event.step]||'Researching';
-        byId('phase').textContent=['scope','lead','reviewer','writing'].includes(event.step)?label:`${label} / ${event.step}`;
+        byId('phase').textContent=['scope','lead','reviewer','writing','throttled'].includes(event.step)?label:`${label} / ${event.step}`;
         stats(event.usage);
       } else if(event.type==='review')review(event);
       else if(event.type==='result')return {...event,timeline:attempt.timeline};
@@ -1185,30 +1206,74 @@ async function readEvents(response,attempt) {
         throw Error(event.message);
       }
     }
-  }
+    throw Error('Connection closed before the answer arrived.');
 }
-byId('composer').oninput=updateForm;
+function resumeJob(signal) {
+  return new Promise(resolve=>{
+    const button=document.createElement('button');
+    button.append(icon('play'),'Resume');
+    button.title='Run a new final answer from saved evidence. Model usage may be billed.';
+    const finish=()=>{button.remove(); signal.removeEventListener('abort',finish); resolve();};
+    button.onclick=finish;
+    signal.addEventListener('abort',finish,{once:true});
+    byId('stop').before(button);
+  });
+}
+byId('composer').oninput=()=>{
+  byId('input-check').hidden=true;
+  updateForm();
+};
 byId('attach').onclick=()=>byId('attachment-file').click();
-byId('remove-attachment').onclick=()=>{
-  byId('attachment-file').value='';
+const totalBytes=files=>files.reduce((total,file)=>total+file.size,0);
+const fileSize=bytes=>bytes<1048576?`${Math.ceil(bytes/1024)} KiB`:`${(bytes/1048576).toFixed(2)} MiB`;
+function selectFiles(files) {
+  selectedFiles=files;
+  byId('input-check').hidden=true;
   byId('attachment-consent').checked=false;
+  byId('error').textContent='';
+  const list=byId('attachment-list');
+  list.replaceChildren();
+  files.forEach((file,index)=>{
+    const row=add(list,'li','','row');
+    add(row,'span',`${index+1}. ${file.name}`,'grow').title=file.name;
+    add(row,'small',fileSize(file.size),'muted');
+    const remove=add(row,'button','','icon');
+    remove.type='button'; remove.append(icon('x'));
+    remove.title=`Remove ${file.name}`; remove.setAttribute('aria-label',remove.title);
+    remove.onclick=()=>selectFiles(files.filter((entry,position)=>position!==index));
+  });
+  byId('remove-attachment').hidden=files.length<2;
+  byId('attachment-summary').textContent=`${files.length}/${config.attachment_max_files??1} files, ${fileSize(totalBytes(files))} of ${config.attachment_max_bytes/1048576} MiB`;
   updateForm();
-};
-byId('attachment-file').onchange=()=>{
-  const file=byId('attachment-file').files[0];
-  byId('attachment-consent').checked=false;
-  if(file&&(!file.size||file.size>config.attachment_max_bytes||!['application/pdf','image/png','image/jpeg'].includes(file.type))) {
-    byId('attachment-file').value='';
-    byId('error').textContent=`Choose a PDF, PNG, or JPEG up to ${config.attachment_max_bytes/1048576} MiB.`;
+}
+byId('remove-attachment').onclick=()=>selectFiles([]);
+byId('attachment-file').onchange=event=>{
+  const additions=Array.from(event.target.files);
+  event.target.value='';
+  if(!additions.length)return;
+  const files=[...selectedFiles,...additions];
+  const maximum=config.attachment_max_files??1;
+  if(files.length>maximum) {
+    byId('error').textContent=`Choose up to ${maximum} files per question.`;
+  } else if(files.some(file=>!file.size||!['application/pdf','image/png','image/jpeg'].includes(file.type))) {
+    byId('error').textContent='Choose non-empty PDF, PNG, or JPEG files.';
+  } else if(totalBytes(files)>config.attachment_max_bytes) {
+    byId('error').textContent=`Attachments must total at most ${config.attachment_max_bytes/1048576} MiB.`;
   } else {
-    byId('error').textContent='';
+    selectFiles(files);
   }
-  updateForm();
 };
+function encodeFile(file) {
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve({type:file.type,data:reader.result.split(',',2)[1]});
+    reader.onerror=()=>reject(Error(`Could not read ${file.name}.`));
+    reader.readAsDataURL(file);
+  });
+}
 byId('composer').onsubmit=async event=>{
   event.preventDefault();
   if(controller||byId('send').disabled)return;
-  const file=byId('attachment-file').files[0];
   const previous=current;
   const item={id:crypto.randomUUID(),question:question.value.trim(),model:config.model};
   const data={question:item.question,public_metered:true};
@@ -1220,27 +1285,32 @@ byId('composer').onsubmit=async event=>{
     data.context=discussion(previous).filter(turn=>!turn.result.out_of_scope).slice(-contextLimit).map(publicTurn);
   }
   item.contextTurns=data.context?.length||0;
+  await runTurn(item,previous,data,selectedFiles);
+};
+async function runTurn(item,previous,data,files,original=null) {
   const attempt={mode:config.default_mode,web_search:data.web_search,timeline:[],activity:[]};
   controller=new AbortController(); show(item);
-  const start=performance.now();
-  byId('phase').textContent='Checking topic'; byId('time').textContent='0 s';
+  const start=performance.now()-(original?Date.now()-original.start:0);
+  byId('phase').textContent=original?'Reconnecting':config.offline?'Checking inputs':pilot?'Submitting':'Checking topic'; byId('time').textContent='0 s';
   const timer=setInterval(()=>byId('time').textContent=`${Math.floor((performance.now()-start)/1000)} s`,1000);
   try {
-    if(file) {
-      data.attachment_data=await new Promise((resolve,reject)=>{
-        const reader=new FileReader();
-        reader.onload=()=>resolve(reader.result.split(',',2)[1]);
-        reader.onerror=()=>reject(Error('Could not read the attachment.'));
-        reader.readAsDataURL(file);
-      });
-      data.attachment_type=file.type;
+    if(files.length) {
+      const attachments=await Promise.all(files.map(encodeFile));
+      if(attachments.length===1) {
+        data.attachment_data=attachments[0].data;
+        data.attachment_type=attachments[0].type;
+      } else data.attachments=attachments;
       data.public_attachment=true;
     }
-    const response=await post(file?'/api/solo/attachment':'/api/solo',data,controller.signal);
-    item.result=await readEvents(response,attempt);
-    if(file)byId('remove-attachment').onclick();
+    const signal=controller.signal;
+    signal.throwIfAborted();
+    const events=pilot?pilot.events({item,data,original,signal,phase:byId('phase'),resume:resumeJob}):
+      streamEvents(await post(files.length?'/api/solo/attachment':'/api/solo',data,signal));
+    item.result=await readEvents(events,attempt);
+    if(files.length&&!config.offline)selectFiles([]);
   } catch(error) {
-    item.error=controller.signal.aborted?'Stopped. Requests already sent may be billed.':error.message;
+    item.error=controller.signal.aborted?(pilot?.pending()?'Stop not confirmed. Reload to reconnect.':
+      'Stopped. Requests already sent may be billed.'):error.message;
     attempt.status??=controller.signal.aborted?'Stopped':'Response interrupted';
   } finally {
     clearInterval(timer); controller=null;
@@ -1256,10 +1326,16 @@ byId('composer').onsubmit=async event=>{
       button.onclick=()=>copy(button,['# FDE error report','## Question',item.question,
         `## ${attempt.status} (partial usage)`,activityText({...item,result:attempt})].join('\n\n'));
     }
+  } else if(config.offline) {
+    show(previous,item.question);
+    const receipt=byId('input-check');
+    answer(item.result,receipt);
+    receipt.hidden=false;
+    receipt.scrollIntoView({block:'nearest'});
   } else {
     runs.unshift(item); save(); show(item);
   }
-};
+}
 byId('stop').onclick=()=>controller?.abort();
 byId('new').onclick=byId('again').onclick=()=>show(null);
 byId('edit').onclick=()=>show(null,current.question);
@@ -1459,9 +1535,18 @@ fetch('/api/solo',{cache:'no-store'}).then(response=>{
   return response.json();
 }).then(async data=>{
   if(data.standalone)lexer=await import('/solo-markdown.js').then(module=>module.lexer).catch(()=>null);
+  if(data.jobs)pilot=await import('/pilot.js');
   config=data; byId('model').textContent=data.model;
+  if(data.offline) {
+    byId('editor').querySelector('h1').replaceChildren(icon('tasks'),'Offline input check');
+    byId('send').title='Validate inputs locally without calling an AI model';
+    byId('send').querySelector('svg').replaceWith(icon('check'));
+  }
+  if(data.attachment_max_bytes)byId('attach').title=`Attach up to ${data.attachment_max_files??1} PDF, PNG, or JPEG files (${data.attachment_max_bytes/1048576} MiB total)`;
   byId('workspace-link').hidden=data.standalone;
 }).catch(()=>byId('cost').textContent='FDE is unavailable. Reload to reconnect.').finally(()=>{
+  const pending=pilot?.pending();
+  if(pending)return runTurn(pending.item,runs.find(item=>item.id===pending.item.parent)||null,{},[],pending);
   const active=sessionStorage.getItem('fde-solo-current');
   show(runs.find(item=>item.id===active)||null,question.value);
   const requestedView=params.get('catalog');

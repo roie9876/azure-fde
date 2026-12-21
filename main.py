@@ -1,4 +1,4 @@
-"""Run the standalone FDE browser on loopback using Azure CLI credentials."""
+"""Run the loopback UI via a hosted gateway or an explicitly selected local model."""
 
 import os
 
@@ -9,6 +9,10 @@ from research import solo_web
 
 
 def create_app():
+    if os.getenv('FDE_PILOT_GATEWAY'):
+        from pilot import app
+
+        return app.create_app()
     if os.getenv('FDE_RUN_LIVE') != '1' or os.getenv('OTEL_SDK_DISABLED') != 'true':
         raise ValueError('Set FDE_RUN_LIVE=1 and OTEL_SDK_DISABLED=true for metered local use.')
     return solo_web.create_app(AzureModel())

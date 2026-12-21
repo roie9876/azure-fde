@@ -1,9 +1,11 @@
-"""Build the public App Service ZIP from an explicit runtime allowlist."""
+"""Build the web ZIP and the Foundry code package from explicit runtime allowlists."""
 
 import argparse
 import json
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+from packaging.requirements import Requirement
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,6 +13,9 @@ CORE = '''architecture browser constraints feasibility grounding learn model pol
 runtime topics workspace'''.split()
 RESEARCH = '''agent app_service editor_design editor_memory fde_public focused local_skills
 reader solo solo_flexible solo_web topology'''.split()
+PYTHON = {'agent-framework-core', 'agent-framework-openai', 'aiohttp', 'azure-identity', 'azure-storage-blob',
+          'fastapi', 'httpx', 'httpx-sse', 'jsonschema', 'lxml', 'mcp', 'openai', 'pydantic', 'python-dotenv',
+          'pyyaml', 'uvicorn'}
 ICONS = {
     '16_regular': 'chevron_right chevron_down open lock_closed folder chat info',
     '16_filled': 'chat checkmark_circle warning dismiss_circle',
@@ -27,15 +32,65 @@ ICONS = {
 }
 
 
-def runtime_files():
-    files = {'fde/research_skills.json', 'research/solo.html', 'research/topology.js', 'research/azure2.json',
-             'node_modules/marked/lib/marked.esm.js', 'node_modules/marked/LICENSE',
-             'node_modules/elkjs/lib/elk.bundled.js', 'node_modules/elkjs/LICENSE.md'}
+def shared_files():
+    files = {'fde/research_skills.json', 'pilot/app.py', 'pilot/jobs.py', 'pilot/runner.py', 'pilot/storage.py'}
     files.update(f'fde/{name}.py' for name in CORE)
     files.update(f'research/{name}.py' for name in RESEARCH)
+    return files
+
+
+def runtime_files():
+    files = shared_files() | {'pilot/remote.py', 'pilot/browser.js', 'research/solo.html', 'research/topology.js', 'research/azure2.json',
+             'node_modules/marked/lib/marked.esm.js', 'node_modules/marked/LICENSE',
+             'node_modules/elkjs/lib/elk.bundled.js', 'node_modules/elkjs/LICENSE.md'}
     for variant, names in ICONS.items():
         files.update(f'node_modules/@fluentui/svg-icons/icons/{name}_{variant}.svg' for name in names.split())
     return files
+
+
+def source(name):
+    file = ROOT / name
+    if not file.is_file() or file.resolve() != file:
+        raise ValueError(f'Missing or linked source: {name}')
+    return file
+
+
+def requirements():
+    selected = {}
+    for line in source('requirements.txt').read_text(encoding='utf-8').splitlines():
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        requirement = Requirement(line)
+        name = requirement.name.lower()
+        if name in PYTHON:
+            if requirement.url or name in selected:
+                raise ValueError(f'Expected a single registry requirement for {name}')
+            selected[name] = str(requirement)
+    if selected.keys() != PYTHON:
+        raise ValueError(f'Missing runtime requirements: {sorted(PYTHON - selected.keys())}')
+    return ''.join(selected[name] + '\n' for name in sorted(PYTHON)).encode()
+
+
+def stage_agent(*, check=False):
+    destination = ROOT / 'pilot/.fde/worker'
+    if destination.resolve() != destination:
+        raise ValueError('Expected an isolated agent staging directory.')
+    files = {name: source(name).read_bytes() for name in shared_files()}
+    files['main.py'] = source('hosted/worker.py').read_bytes()
+    files['requirements.txt'] = requirements() + source('pilot/requirements.txt').read_bytes()
+    files['.agentignore'] = b'.venv/\n__pycache__/\n.env*\n.azure/\n.git/\n*.log\n'
+    for item in destination.rglob('*'):
+        if item.is_symlink() or (not item.is_dir() and item.relative_to(destination).as_posix() not in files):
+            raise ValueError('Unexpected agent staging input. Use a clean staging directory.')
+    for name, content in files.items():
+        target = destination / name
+        if not check:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        if target.read_bytes() != content:
+            raise ValueError(f'Stale agent input: {name}')
+    print(f'Checked {len(files)} hosted runtime files.')
+    return destination
 
 
 def inputs():
@@ -48,15 +103,9 @@ def inputs():
     files = runtime_files()
     if (ROOT / 'LICENSE').exists():
         files.update({'LICENSE', 'THIRD-PARTY-NOTICES.md'})
-    for name in files | {'requirements.txt'}:
-        source = ROOT / name
-        if source != source.resolve() or not source.is_file():
-            raise ValueError(f'Missing or linked deployment input: {name}')
-    dependencies = (ROOT / 'requirements.txt').read_text(encoding='utf-8').splitlines()
-    yield 'requirements.txt', ''.join(line + '\n' for line in dependencies
-                                     if not line.startswith(('pytest', 'debugpy'))).encode('utf-8')
+    yield 'requirements.txt', requirements()
     for name in sorted(files):
-        yield name, (ROOT / name).read_bytes()
+        yield name, source(name).read_bytes()
 
 
 def build(destination, *, check=False):
@@ -80,7 +129,13 @@ def build(destination, *, check=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('destination', type=Path, help='Path to the deployment ZIP')
-    parser.add_argument('--check', action='store_true', help='Verify an existing ZIP against the runtime inputs')
+    parser.add_argument('destination', type=Path, nargs='?', help='Path to the deployment ZIP')
+    parser.add_argument('--agent', action='store_true', help='Stage the Python agent instead of building a web ZIP')
+    parser.add_argument('--check', action='store_true', help='Verify an existing package against the runtime inputs')
     args = parser.parse_args()
-    build(args.destination, check=args.check)
+    if args.agent == bool(args.destination):
+        parser.error('Specify either --agent or a web ZIP destination.')
+    if args.agent:
+        stage_agent(check=args.check)
+    else:
+        build(args.destination, check=args.check)

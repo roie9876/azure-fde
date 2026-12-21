@@ -2,8 +2,10 @@ agent-framework-core==1.27.0
 agent-framework-openai==1.18.2
 aiohttp<4,>=3.12
 azure-identity<2,>=1.21
+azure-storage-blob<13,>=12.25
 fastapi<1,>=0.116
 httpx<1,>=0.28
+httpx-sse<1,>=0.4
 jsonschema<5,>=4.22
 lxml<7,>=5.3
 mcp<2,>=1.23
