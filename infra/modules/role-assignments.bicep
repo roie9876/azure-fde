@@ -39,6 +39,16 @@ resource modelAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   }
 }
 
+resource analyzeDocuments 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(account.id, agentPrincipalId, 'analyze-fde-documents')
+  scope: account
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '379c52cb-64de-498c-8b5b-c6170d6c49d4')
+    principalId: agentPrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
 resource telemetry 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(monitor.id, agentPrincipalId, 'publish-fde')
   scope: monitor

@@ -10,7 +10,7 @@
 
 [Deploy a Foundry Hosted Agent and web UI with Bicep](#deploy-your-own)
 
-**This creates a public, paid app.** Visitors do not sign in. Your subscription pays for hosting and model calls. New installations allow 10 shared attempts per UTC day by default. [Check prerequisites and costs](#deploy-your-own).
+**This creates a public, paid app.** Visitors do not sign in. Use public or synthetic data only. The hosted UI gives notice before submission: authorized trace readers can see the current question and validated answer in clear text, including any quoted file details. New installations allow 10 shared attempts per UTC day by default. [Check prerequisites and costs](#deploy-your-own).
 
 ## Try these questions
 
@@ -44,7 +44,9 @@ flowchart LR
 	App <-->|Write and expire| Storage[Private job blobs]
 	Agent -->|Read by reference| Storage
 	Agent --> Vault[Key Vault]
-	Agent -->|Metadata only| Traces[Application Insights]
+	Agent -->|PDF bytes| Layout[Foundry Content Understanding]
+	Layout -->|Text and table structure| Agent
+	Agent -->|Usage and public turns| Traces[Application Insights]
 	Agent --> Model[Azure OpenAI Responses]
 	Agent --> Learn[Microsoft Learn MCP]
 	Agent --> Tools["FDE MCP<br/>in process"]
@@ -68,7 +70,13 @@ MCP stands for Model Context Protocol. The public agent uses public information,
 
 ## Attachments and references
 
-Use the paperclip to select up to **five public or synthetic PDFs, PNGs or JPEGs per question, 10 MiB combined**. Select several together or reopen the picker to add more, then confirm the selection. Name the Azure topic in the question and refer to files by their displayed position. FDE searches from the typed question and sends the files inline, in order, only for the final answer. Original file names are not sent. FDE does not keep files in chat history; reattach them for follow-ups that need them. Never upload secrets, private screenshots, or customer data. Larger PDFs may take longer or hit the turn timeout; use only the relevant pages.
+Use the paperclip to select up to **five public or synthetic PDFs, PNGs or JPEGs per question, 10 MiB combined**. Select several together or reopen the picker to add more, then confirm the selection. Name the Azure topic in the question and refer to files by their displayed position. Never upload secrets, private screenshots or customer data. Original file names are not sent. Reattach files for follow-ups that need the originals.
+
+**Hosted PDF processing.** After the topic check, the agent sends each PDF's bytes to the built-in [Azure Content Understanding](https://learn.microsoft.com/azure/ai-services/content-understanding/overview) `prebuilt-layout` analyzer on the Foundry account (GA `2025-11-01`). No custom analyzer, training set, extra model or storage URL is required. The service can retain [inputs and results for up to 24 hours](https://learn.microsoft.com/azure/foundry/responsible-ai/content-understanding/data-privacy). The app accepts at most 500 PDF pages per turn. Encrypted PDFs, protected portfolios, embedded files and protection cover pages are unsupported. Supply an authorized, unprotected public or fictional export; a protection notice is not the underlying document.
+
+The [layout reader](pilot/documents.py) keeps section headings, nearby text, captions, footnotes, page and row numbers, header levels, merged cells and column positions together when supplied by the analyzer. In the final, tool-disabled call the model receives these records instead of raw PDFs, plus any images in upload order. File contents do not go into public search queries. The direct local model mode remains separate and does not use Content Understanding.
+
+For large reports, ask about a specific table, workload, region or reporting period. The worker divides a 96 KiB final context budget across PDFs and ranks whole row groups and text blocks against the question. A partial-coverage warning means not all details were sent or an analyzer warning was returned. Do not rely on totals from a partial report. Check the page, units and merged headers against the original. OCR and table detection can make mistakes.
 
 Paste up to three public HTTPS Microsoft Learn links directly into a question. FDE reads those articles and can cite their passages. Links to other sites are not supported.
 
@@ -76,7 +84,7 @@ The hosted installation enables uploads. The model must support image and PDF in
 
 ## Deploy your own
 
-Use a **dedicated resource group** in a public Azure region that supports Foundry Hosted Agents, your [model](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability) and Linux B1. Check [Global Standard quota](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/quota). You need resource deployment and role assignment permissions and permission to publish agents. Sign in to the same tenant with both CLIs.
+Use a **dedicated resource group** in a public Azure region that supports Foundry Hosted Agents, [Content Understanding](https://learn.microsoft.com/azure/ai-services/content-understanding/language-region-support), your [model](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability) and Linux B1. Check [Global Standard quota](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/quota). You need resource deployment and role assignment permissions and permission to publish agents. Sign in to the same tenant with both CLIs.
 
 From the repository root, use Python 3.12, Node.js 24 LTS, npm, Azure CLI with Bicep and the Azure Developer CLI (`azd`) with the [Foundry extensions](https://learn.microsoft.com/azure/foundry/agents/how-to/install-cli-foundry-extensions). Use Bash or zsh:
 
@@ -111,11 +119,13 @@ The [release command](infra/release.py) runs ARM validation and what-if, deploys
 
 ### Network and tracing
 
-The web UI is anonymous. **Public endpoint does not mean public data.** App Service, Foundry, Blob Storage, Key Vault and monitoring use public HTTPS endpoints. Entra identities authorize the service calls. The `jobs` container has no anonymous access, and account keys are disabled. Key Vault has RBAC, soft delete and purge protection. The web app can write job blobs and invoke the project endpoint; only the agent needs model inference, read access to the job container, access to its `agent-monitor` secret and permission to publish telemetry. The site does not use the Python Application Insights auto-attach extension.
+The web UI is anonymous. **Public endpoint does not mean public data.** App Service, Foundry, Blob Storage, Key Vault and monitoring use public HTTPS endpoints. Entra identities authorize the service calls. The `jobs` container has no anonymous access, and account keys are disabled. Key Vault has RBAC, soft delete and purge protection. The web app can write job blobs and invoke the project endpoint. The [role module](infra/modules/role-assignments.bicep) assigns **Cognitive Services Content Understanding Reader** to the agent on the Foundry account, not the project. The agent also has model inference, read access to job blobs and its `agent-monitor` secret, and permission to publish telemetry. The site does not use the Python Application Insights auto-attach extension.
 
 Check effective settings after deployment. An organization policy can rewrite public network access to `Disabled` even when ARM reports success. If the verifier stops, consult your policy administrator about an approved route. Repeated deployments preserve existing vault and storage tags. Do not enable anonymous blob access or add account keys to solve a network restriction.
 
-To verify inference, submit one **synthetic** Azure question and check the completed answer and Learn references. In your Foundry project, open **Tracing** for `fde-background-pilot` or inspect **Transactions** in the connected Application Insights instance. Match the `trace_id` from the completed job to the Application Insights operation ID. Allow several minutes for ingestion. The worker exports request status, timing and model-call metadata, not prompts, answers, tool payloads or uploaded files.
+To verify, reload the UI, submit one **synthetic** question with a small table PDF and check the answer against the headers and rows. In Foundry, open **Agents > fde-background-pilot > Traces**. Select the new trace. **User view** uses `gen_ai.input.messages` and `gen_ai.output.messages` from the application `invoke_agent` span. **Trajectories** shows `execute_tool prebuilt-layout` with page/table counts and `chat` spans with provider-reported input/output token counts, including streamed calls. Match the completed job's `trace_id` to the Application Insights operation ID. Allow several minutes for ingestion. Historical traces are unchanged. Estimated cost in the portal is not an invoice.
+
+`FDE_TRACE_PUBLIC_TURNS=1` enables the hosted data notice and controlled public-turn recording. The updated gateway rejects submissions without `trace_notice: "public-turn-v1"`; API clients should show the notice before sending this value. Automatic SDK capture stays **off**. Only the current question and released answer are eligible, not previous turns, intermediate prompts, files, extracted records, tool arguments or drafts. Failed, blocked and sensitive-looking turns are excluded. Long message attributes can be shortened with a truncation marker. Access and retention follow your Application Insights workspace, independent of job or analyzer expiry. Restrict telemetry readers and review retention before opening the site to visitors.
 
 <details>
 <summary>Resources, model choices and cleanup</summary>
@@ -125,7 +135,7 @@ The deployment creates a Foundry account, project, model, [Hosted Agent](hosted/
 - Choose `gpt-5.4-mini` (default) or `gpt-6.3-astra`. The default allocation is 50 Global Standard capacity units. Your region must support both the selected model and Linux B1 hosting.
 - Use `--model`, `--capacity` and `--daily-turns` on both the preview and apply commands to change defaults. The new site allows 10 shared attempts per UTC day unless you select another value (1-100).
 - Register `Microsoft.CognitiveServices`, `Microsoft.ManagedIdentity`, `Microsoft.Web`, `Microsoft.Storage`, `Microsoft.KeyVault`, `Microsoft.Insights` and `Microsoft.OperationalInsights` if necessary.
-- App Service charges while the plan exists. Hosted compute, inference, telemetry, vault operations and storage can also incur charges. A turn can make up to 12 model requests plus bounded retries of explicit rate limits. Rejections and failed attempts can count toward the shared allowance. This is not a spending cap.
+- App Service charges while the plan exists. Hosted compute, inference, Content Understanding pages, telemetry, vault operations and storage can also incur charges. Resuming with PDFs can repeat layout analysis. A turn can make up to 12 model requests plus bounded retries of explicit rate limits. Rejections and failed attempts can count toward the shared allowance. This is not a spending cap.
 - For cleanup, review the resources in the dedicated group before removing it. Vault names remain reserved during soft-delete retention; do not delete a shared project or resource group.
 
 </details>

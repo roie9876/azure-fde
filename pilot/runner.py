@@ -14,12 +14,15 @@ from research import agent, focused, local_skills, solo, solo_web
 
 
 JOB_SECONDS = 600
+TRACE_NOTICE = 'public-turn-v1'
 
 
 def prepare(payload):
     if not isinstance(payload, dict):
         raise HTTPException(422, 'Expected a public Azure question.')
     fields = payload.copy()
+    if 'trace_notice' in fields and fields.pop('trace_notice') != TRACE_NOTICE:
+        raise HTTPException(409, 'The data notice has changed. Reload before submitting.')
     attachments = []
     if solo_web.ATTACHMENT_FIELDS & fields.keys():
         if os.getenv('FDE_PILOT_ATTACHMENTS') != '1':
@@ -49,8 +52,9 @@ async def rehearsal(payload, checkpoint, publish):
 
 
 class Research:
-    def __init__(self, model):
+    def __init__(self, model, *, layout=None):
         self.model = model
+        self.layout = layout
 
     async def __call__(self, payload, checkpoint, publish):
         data, links, attachments = prepare(payload)
@@ -93,7 +97,7 @@ class Research:
                     progress('throttled', trace.usage.copy())
                     await asyncio.sleep(max(delay, 2 ** attempt))
 
-        job = SimpleNamespace(seconds=JOB_SECONDS, evidence=checkpoint, checkpoint=save)
+        job = SimpleNamespace(seconds=JOB_SECONDS, evidence=checkpoint, checkpoint=save, layout=self.layout)
         model = SimpleNamespace(name=self.model.name, client=SimpleNamespace(responses=SimpleNamespace(create=create)))
         async with asyncio.TaskGroup() as group:
             group.create_task(forward())

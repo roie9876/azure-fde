@@ -100,6 +100,12 @@ class ResponseFailure(ModelUnavailable):
         "output_rejected": "The answer did not pass the public-content check. No answer released.",
         "documentation_timeout": "Microsoft Learn timed out before research could start.",
         "documentation_unavailable": "Microsoft Learn could not establish a documentation session.",
+        "pdf_protected": "This PDF is protected or contains embedded files. Use an authorized, unprotected public or synthetic export.",
+        "pdf_invalid": "This PDF could not be read. Use a valid, unprotected public or synthetic PDF.",
+        "pdf_layout": "Content Understanding could not read the PDF layout. Check the visible text and tables in the original.",
+        "pdf_too_large": "The PDF exceeds the layout budget. Select the relevant pages or tables (500 pages total at most).",
+        "pdf_access": "The agent cannot access Content Understanding. Check the Foundry resource and analyzer permissions.",
+        "pdf_service": "Content Understanding could not complete PDF analysis. Try again later.",
         "unexpected_tool": "The model requested an unavailable operation or exceeded its argument limit.",
     }
 

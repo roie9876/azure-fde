@@ -35,6 +35,10 @@ services:
               value: "1"
             - name: FDE_TRACE_METADATA
               value: "1"
+            - name: FDE_TRACE_PUBLIC_TURNS
+              value: "1"
+            - name: FDE_PDF_ANALYZER
+              value: prebuilt-layout
             - name: OTEL_SDK_DISABLED
               value: "false"
             - name: OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT

@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 from azure.ai.agentserver.invocations import InvocationAgentServerHost
+from azure.ai.contentunderstanding.aio import ContentUnderstandingClient
 from azure.identity import ManagedIdentityCredential
 from azure.identity.aio import ManagedIdentityCredential as AsyncIdentity, get_bearer_token_provider
 from azure.keyvault.secrets import SecretClient
@@ -21,9 +22,10 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace import SpanKind, StatusCode
 
 from fde.model import FOUNDRY_SCOPE
-from fde.runtime import SourceError
+from fde.runtime import SourceError, public_question
+from pilot import documents
 from pilot.app import body
-from pilot.runner import JOB_SECONDS, Research, prepare
+from pilot.runner import JOB_SECONDS, TRACE_NOTICE, Research, prepare
 from research import fde_public, solo
 
 
@@ -39,11 +41,62 @@ def trace_provider(identity, vault):
     return provider
 
 
+def record_model_usage(span, response):
+    usage = getattr(response, 'usage', None)
+    for field in ('input_tokens', 'output_tokens'):
+        count = getattr(usage, field, None)
+        if type(count) is int and count >= 0:
+            span.set_attribute('gen_ai.usage.' + field, count)
+    model = getattr(response, 'model', None)
+    if isinstance(model, str) and model:
+        span.set_attribute('gen_ai.response.model', model)
+    span.set_status(StatusCode.OK if getattr(response, 'status', None) == 'completed' else StatusCode.ERROR)
+
+
+@asynccontextmanager
+async def traced_stream(result, span):
+    async def events(source):
+        async for event in source:
+            if event.type in ('response.completed', 'response.incomplete', 'response.failed'):
+                record_model_usage(span, event.response)
+            yield event
+
+    try:
+        async with result as source:
+            yield events(source)
+    finally:
+        span.end()
+
+
+def trace_message(role, text):
+    part = {'type': 'text', 'content': text}
+    message = {'role': role, 'parts': [part]}
+    if role == 'assistant':
+        message['finish_reason'] = 'stop'
+    encoded = json.dumps([message], ensure_ascii=False)
+    while len(encoded.encode()) > 8100:
+        part['content'] = part['content'][:int(len(part['content']) * 0.85)] + ' [truncated]'
+        encoded = json.dumps([message], ensure_ascii=False)
+    return encoded
+
+
+def record_turn(span, payload, terminal):
+    if (os.getenv('FDE_TRACE_PUBLIC_TURNS') != '1' or payload.get('trace_notice') != TRACE_NOTICE
+            or terminal.get('out_of_scope') or not terminal.get('text')):
+        return
+    try:
+        public_question(terminal['text'])
+    except SourceError:
+        return
+    span.set_attribute('gen_ai.input.messages', trace_message('user', payload['question']))
+    span.set_attribute('gen_ai.output.messages', trace_message('assistant', terminal['text']))
+
+
 async def stream(run, payload, checkpoint, tracer):
     queue = asyncio.Queue(maxsize=16)
     version = os.getenv('FOUNDRY_AGENT_VERSION', 'local')
     attributes = {'gen_ai.agent.name': NAME, 'gen_ai.agent.version': version,
-                  'gen_ai.agent.id': os.getenv('FOUNDRY_AGENT_INSTANCE_CLIENT_ID') or f'{NAME}:{version}',
+                  'gen_ai.agent.id': f'{NAME}:{version}',
                   'gen_ai.operation.name': 'invoke_agent', 'azure.ai.agentserver.agent_name': NAME,
                   'azure.ai.agentserver.agent_version': version, 'http.request.method': 'POST'}
 
@@ -61,6 +114,8 @@ async def stream(run, payload, checkpoint, tracer):
             except Exception:
                 terminal = dict(type='error', code='run_failed', message='Research could not finish.')
             success = terminal['type'] == 'result'
+            if success:
+                record_turn(span, payload, terminal)
             span.set_status(StatusCode.OK if success else StatusCode.ERROR)
             span.set_attribute('fde.outcome', 'succeeded' if success else 'failed')
             span.set_attribute('http.response.status_code', 200 if success else 500)
@@ -98,6 +153,9 @@ def build_server(run, load, get_tracer):
             if not isinstance(data, dict) or set(data) != {'job', 'ticket'}:
                 raise ValueError('Expected a gateway job.')
             payload, checkpoint = await asyncio.to_thread(load, data['job'], data['ticket'])
+            if (os.getenv('FDE_TRACE_PUBLIC_TURNS') == '1' and isinstance(payload, dict)
+                    and payload.get('trace_notice') != TRACE_NOTICE and payload.get('public_attachment')):
+                return JSONResponse({'detail': 'Reload the public data notice before uploading.'}, status_code=409)
             prepare(payload)
             tracer = await get_tracer()
         except (ValueError, SourceError, HTTPException):
@@ -116,11 +174,13 @@ def create_worker():
     account = os.environ['FDE_PILOT_ACCOUNT']
     deployment = os.environ['FDE_PILOT_DEPLOYMENT']
     vault = os.environ['FDE_VAULT']
+    if os.getenv('FDE_PDF_ANALYZER', documents.ANALYZER) != documents.ANALYZER:
+        raise RuntimeError('Only the built-in Content Understanding layout analyzer is supported.')
     if (not fde_public.hosted_worker() or os.getenv('OTEL_SDK_DISABLED') != 'false'
             or os.getenv('FDE_TRACE_METADATA') != '1' or os.getenv('OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT') != 'false'
             or not re.fullmatch(r'[A-Za-z0-9-]{2,64}', account) or not re.fullmatch(r'[A-Za-z0-9-]{3,24}', vault)
             or not re.fullmatch(r'[A-Za-z0-9._-]{1,64}', deployment)):
-        raise RuntimeError('Expected a managed, metadata-only Foundry research worker.')
+        raise RuntimeError('Expected a managed Foundry worker with automatic content capture off.')
     solo.check_access()
     identity = ManagedIdentityCredential()
     inference = AsyncIdentity()
@@ -139,22 +199,41 @@ def create_worker():
 
     async def create(**options):
         tracer = await get_tracer()
-        attributes = {'gen_ai.request.model': deployment, 'gen_ai.operation.name': 'responses',
+        attributes = {'gen_ai.request.model': deployment, 'gen_ai.operation.name': 'chat',
                       'gen_ai.provider.name': 'azure.ai.openai', 'gen_ai.agent.name': NAME}
-        with tracer.start_as_current_span('responses ' + deployment, kind=SpanKind.CLIENT, attributes=attributes,
-                                          record_exception=False, set_status_on_exception=False) as span:
-            try:
-                result = await client.responses.create(**options)
-            except Exception as error:
-                span.set_status(StatusCode.ERROR)
-                if type(getattr(error, 'status_code', None)) is int:
-                    span.set_attribute('http.response.status_code', error.status_code)
-                raise
+        span = tracer.start_span('chat ' + deployment, kind=SpanKind.CLIENT, attributes=attributes)
+        span.set_status(StatusCode.ERROR)
+        try:
+            result = await client.responses.create(**options)
+        except BaseException as error:
+            if type(getattr(error, 'status_code', None)) is int:
+                span.set_attribute('http.response.status_code', error.status_code)
+            span.end()
+            raise
+        if options.get('stream'):
+            return traced_stream(result, span)
+        record_model_usage(span, result)
+        span.end()
+        return result
+
+    async def layout(attachments, question):
+        tracer = await get_tracer()
+        attributes = {'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': documents.ANALYZER,
+                      'gen_ai.tool.type': 'function', 'gen_ai.agent.name': NAME}
+        with tracer.start_as_current_span('execute_tool ' + documents.ANALYZER, kind=SpanKind.CLIENT,
+                                          attributes=attributes, record_exception=False, set_status_on_exception=False) as span:
+            span.set_status(StatusCode.ERROR)
+            async with ContentUnderstandingClient(f'https://{account}.services.ai.azure.com', inference,
+                    api_version=documents.API_VERSION, retry_total=0, connection_timeout=10, read_timeout=90) as analyzer:
+                parts, summaries = await documents.extract(analyzer, attachments, question)
+            for field in ('pages', 'tables', 'rows', 'included_rows'):
+                span.set_attribute('fde.pdf.' + field, sum(item[field] for item in summaries))
+            span.set_attribute('fde.pdf.partial', any(item['partial'] for item in summaries))
             span.set_status(StatusCode.OK)
-            return result
+            return parts, summaries
 
     model = SimpleNamespace(name=deployment, client=SimpleNamespace(responses=SimpleNamespace(create=create)))
-    server = build_server(Research(model), jobs.load, get_tracer)
+    server = build_server(Research(model, layout=layout), jobs.load, get_tracer)
     original = server.router.lifespan_context
 
     @asynccontextmanager

@@ -9,6 +9,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import httpx
+import yaml
 
 from fde.runtime import SourceError, public_question
 from research import agent, app_service, topology
@@ -80,7 +81,17 @@ class PublicAgent(unittest.IsolatedAsyncioTestCase):
         with ZipFile(root / 'infra/fde.zip') as web:
             self.assertIn('pilot/remote.py', web.namelist())
             self.assertNotIn('hosted/worker.py', web.namelist())
+            self.assertNotIn('pilot/documents.py', web.namelist())
+            self.assertIn(b'public-turn-v1', web.read('research/solo.html'))
+        manifest = yaml.safe_load((root / 'pilot/azure.yaml').read_text())
+        worker = manifest['services']['fde-background-pilot']
+        flags = {setting['name']: setting['value'] for setting in worker['environmentVariables']}
+        self.assertEqual(flags['FDE_PDF_ANALYZER'], 'prebuilt-layout')
+        self.assertEqual(flags['FDE_TRACE_PUBLIC_TURNS'], '1')
+        self.assertEqual(flags['OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT'], 'false')
+        self.assertIn('379c52cb-64de-498c-8b5b-c6170d6c49d4', (root / 'infra/modules/role-assignments.bicep').read_text())
         site = (root / 'infra/modules/app-service.bicep').read_text()
+        self.assertIn('FDE_TRACE_PUBLIC_TURNS', site)
         self.assertIn('pilot.app:create_app', site)
         self.assertIn('@Microsoft.KeyVault(', site)
         self.assertNotIn('ApplicationInsightsAgent_EXTENSION_VERSION', site)

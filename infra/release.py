@@ -95,11 +95,12 @@ def active_agent(subscription, config, env):
                 'protocols:agent_endpoint.protocols,auth:agent_endpoint.authorization_schemes[].type,'
                 'settings:versions.latest.definition.environment_variables.{account:FDE_PILOT_ACCOUNT,'
                 'model:FDE_PILOT_DEPLOYMENT,vault:FDE_VAULT,storage:FDE_JOB_ACCOUNT,'
+                'layout:FDE_PDF_ANALYZER,turns:FDE_TRACE_PUBLIC_TURNS,'
                 'metadata:FDE_TRACE_METADATA,capture:OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT}}')
     expected = {key: config[key] for key in ('account', 'model', 'vault', 'storage')}
     if (record['name'] != AGENT or record['kind'] != 'hosted' or record['status'] not in ('active', 'deployed')
             or record['auth'] != ['Entra'] or record['protocols'] != ['invocations']
-            or record['settings'] != dict(expected, metadata='1', capture='false')):
+            or record['settings'] != dict(expected, metadata='1', capture='false', layout='prebuilt-layout', turns='1')):
         raise RuntimeError('Expected the active Entra-only hosted FDE version with matching deployment settings.')
     principal = str(UUID(record['principal']))
     version = str(int(record['version']))
@@ -157,6 +158,7 @@ def verify_roles(subscription, group, config, principal):
     grants = {
         web: [(jobs, 'Storage Blob Data Contributor'), (f'{account}/projects/{config["project"]}', 'Foundry Agent Consumer')],
         principal: [(jobs, 'Storage Blob Data Reader'), (secrets + '/agent-monitor', 'Key Vault Secrets User'),
+                    (account, 'Cognitive Services Content Understanding Reader'),
                     (account, 'Cognitive Services OpenAI User'), (monitor, 'Monitoring Metrics Publisher')],
     }
     if config['webMonitor']:
@@ -206,6 +208,8 @@ def verify_site(subscription, group, config):
         raise RuntimeError('Web app not ready. Check startup, then rerun with --verify before redeploying.') from error
     if settings.get('jobs') != '/api/solo/jobs' or settings.get('offline') is not False:
         raise RuntimeError('The app is not yet serving the Foundry job gateway. Recheck with --verify.')
+    if settings.get('trace_notice') != 'public-turn-v1':
+        raise RuntimeError('The public tracing notice is not active. Verify the gateway version before use.')
     print(f'Hosted gateway ready: {url}')
 
 

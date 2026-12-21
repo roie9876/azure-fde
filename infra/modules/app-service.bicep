@@ -61,6 +61,7 @@ resource appService 'Microsoft.Web/sites@2026-08-01' = {
         { name: 'FDE_HOSTED_ENDPOINT', value: hostedEndpoint }
         { name: 'FDE_JOB_ACCOUNT', value: jobAccount }
         { name: 'FDE_PILOT_ATTACHMENTS', value: '1' }
+        { name: 'FDE_TRACE_PUBLIC_TURNS', value: '1' }
         { name: 'FDE_ATTACHMENTS', value: '1' }
         { name: 'FDE_SCOPES', value: 'chat' }
         { name: 'FDE_MANAGED_IDENTITY', value: '1' }

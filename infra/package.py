@@ -76,6 +76,7 @@ def stage_agent(*, check=False):
     if destination.resolve() != destination:
         raise ValueError('Expected an isolated agent staging directory.')
     files = {name: source(name).read_bytes() for name in shared_files()}
+    files['pilot/documents.py'] = source('pilot/documents.py').read_bytes()
     files['main.py'] = source('hosted/worker.py').read_bytes()
     files['requirements.txt'] = requirements() + source('pilot/requirements.txt').read_bytes()
     files['.agentignore'] = b'.venv/\n__pycache__/\n.env*\n.azure/\n.git/\n*.log\n'

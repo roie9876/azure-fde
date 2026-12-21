@@ -144,7 +144,7 @@ textarea::placeholder { color:var(--cp-text-soft) }
 #attachment-summary { color:var(--cp-text-muted) }
 #input-check { margin:12px 0; padding:10px 14px; border-left:3px solid var(--cp-action); background:var(--cp-selection); font-size:14px; overflow-wrap:anywhere }
 #input-check p { margin:0 }
-#web-notice { display:block; color:var(--cp-text-muted); margin-top:8px }
+#web-notice, #trace-notice { display:block; color:var(--cp-text-muted); margin-top:8px }
 input { margin:0; width:16px; height:16px; flex:none }
 #send { margin-left:auto }
 #billing { margin:10px 4px; display:flex; justify-content:space-between; gap:10px }
@@ -408,7 +408,8 @@ pre { font-family:Consolas,"Courier New",Courier,monospace; max-height:32vh; ove
         <h1 data-icon="workspace">What Azure decision are you weighing?</h1>
         <div id="input-check" role="status" hidden></div>
         <form id="composer">
-          <textarea id="question" aria-label="Azure or Microsoft question" aria-describedby="cost" placeholder="Ask about Azure or Microsoft..." maxlength="4000" rows="4" dir="auto" required></textarea>
+          <textarea id="question" aria-label="Azure or Microsoft question" aria-describedby="cost trace-notice" placeholder="Ask about Azure or Microsoft..." maxlength="4000" rows="4" dir="auto" required></textarea>
+          <small id="trace-notice" hidden>Public or synthetic data only. Foundry stores your question and final answer in clear text for authorized trace readers. Answers may quote uploads.</small>
           <div class="row wrap" id="controls">
             <input id="attachment-file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" multiple hidden>
             <button type="button" id="attach" data-icon="paperclip" title="Attach PDFs, PNGs, or JPEGs" aria-label="Attach files" hidden></button>
@@ -418,6 +419,7 @@ pre { font-family:Consolas,"Courier New",Courier,monospace; max-height:32vh; ove
           </div>
           <div id="attachment-selection" hidden>
             <ol id="attachment-list" aria-label="Attached files"></ol>
+            <small id="pdf-notice" class="muted" hidden>Azure Content Understanding analyzes PDFs by page and may retain files and results for up to 24 hours. Unprotected PDFs only, 500 pages total.</small>
             <div class="row wrap">
               <label class="grow"><input id="attachment-consent" type="checkbox" autocomplete="off"> All files are public or synthetic</label>
               <small id="attachment-summary" role="status"></small>
@@ -484,7 +486,7 @@ const question = byId('question');
 const compact = matchMedia('(max-width:800px)');
 const labels = {reviewed:'Reviewed', conditional:'Conditional', unreviewed:'Provisional / not reviewed',
   incomplete:'Incomplete / no answer', revise:'Revision needed / no answer', error:'Not completed'};
-const phases = {scope:'Checking topic',lead:'Considering the question', plan_design:'Planning decisions', load_skill:'Reading design guidance',
+const phases = {scope:'Checking topic',layout:'Reading PDF tables and text',lead:'Considering the question', plan_design:'Planning decisions', load_skill:'Reading design guidance',
   tools:'Consulting sources', validation:'Checking the answer',
   search_docs:'Finding Microsoft Learn guides', search_web:'Searching with Web IQ', read_doc:'Reading Microsoft Learn',
   writing:'Writing the response', throttled:'Waiting for model capacity',
@@ -492,6 +494,8 @@ const phases = {scope:'Checking topic',lead:'Considering the question', plan_des
   search_official:'Finding sources', find_meters:'Finding price meters', retail_price:'Checking prices',
   review_design:'Validating the answer', reviewer:'Reviewing the evidence'};
 const failures = {model_read_timeout:'Model response read timeout',model_timeout:'Model request timeout',
+  pdf_protected:'Protected PDF',pdf_invalid:'Unreadable PDF',pdf_layout:'No usable PDF layout',pdf_too_large:'PDF layout limit',
+  pdf_access:'Content Understanding access denied',pdf_service:'Content Understanding unavailable',
   documentation_timeout:'Microsoft Learn connection timeout',documentation_unavailable:'Microsoft Learn unavailable',
   output_rejected:'Public-content check failed',unverified_link:'Unverified answer link',
   model_connection:'Model connection failed',model_rate_limit:'Model rate limited',model_access:'Model access denied',
@@ -1051,6 +1055,7 @@ function updateForm() {
   byId('attach').hidden=!config?.attachment_max_bytes;
   byId('attach').disabled=!!controller||selectedFiles.length>=(config?.attachment_max_files??1);
   byId('attachment-selection').hidden=!hasFiles;
+  byId('pdf-notice').hidden=!config?.trace_notice||!selectedFiles.some(file=>file.type==='application/pdf');
   byId('review-choice').hidden=byId('review').disabled=!config||config.standalone;
   byId('web-choice').hidden=byId('web').disabled=!config?.standalone||publicSite()||hasFiles;
   if(byId('web').disabled)byId('web').checked=false;
@@ -1181,7 +1186,7 @@ async function readEvents(events,attempt) {
         }
         attempt.usage=event.usage;
         const label=phases[event.step]||'Researching';
-        byId('phase').textContent=['scope','lead','reviewer','writing','throttled'].includes(event.step)?label:`${label} / ${event.step}`;
+        byId('phase').textContent=['scope','layout','lead','reviewer','writing','throttled'].includes(event.step)?label:`${label} / ${event.step}`;
         stats(event.usage);
       } else if(event.type==='review')review(event);
       else if(event.type==='result')return {...event,timeline:attempt.timeline};
@@ -1277,6 +1282,7 @@ byId('composer').onsubmit=async event=>{
   const previous=current;
   const item={id:crypto.randomUUID(),question:question.value.trim(),model:config.model};
   const data={question:item.question,public_metered:true};
+  if(config.trace_notice)data.trace_notice=config.trace_notice;
   if(config.standalone)data.web_search=byId('web').checked;
   else data.request_review=byId('review').checked;
   if(publicSite())data.skill_edits=browserEdits();
@@ -1536,6 +1542,8 @@ fetch('/api/solo',{cache:'no-store'}).then(response=>{
 }).then(async data=>{
   if(data.standalone)lexer=await import('/solo-markdown.js').then(module=>module.lexer).catch(()=>null);
   if(data.jobs)pilot=await import('/pilot.js');
+  if(data.trace_notice&&data.trace_notice!=='public-turn-v1')throw Error('Update the data notice.');
+  byId('trace-notice').hidden=!data.trace_notice;
   config=data; byId('model').textContent=data.model;
   if(data.offline) {
     byId('editor').querySelector('h1').replaceChildren(icon('tasks'),'Offline input check');

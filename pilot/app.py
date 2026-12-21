@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fde.browser import browser_app
 from fde.runtime import ROOT
 from pilot.jobs import Conflict, Full, Jobs, Workers
-from pilot.runner import JOB_SECONDS, prepare, rehearsal
+from pilot.runner import JOB_SECONDS, TRACE_NOTICE, prepare, rehearsal
 from research import agent, app_service, fde_public, reader, solo_web, topology
 
 
@@ -83,6 +83,7 @@ class Pilot:
 
 class WebGateway:
     offline = False
+    trace_notice = None
 
     def __init__(self, url):
         if not re.fullmatch(r'https://[a-z0-9-]+(?:\.[a-z0-9-]+)*\.azurewebsites\.net', url):
@@ -95,6 +96,9 @@ class WebGateway:
             config = (await self.client.get('/api/solo')).raise_for_status().json()
             if config.get('jobs') != JOBS or config.get('offline') is not False:
                 raise RuntimeError('The remote FDE gateway is not active.')
+            self.trace_notice = config.get('trace_notice')
+            if self.trace_notice not in (None, TRACE_NOTICE):
+                raise RuntimeError('Update the local UI to match the remote data notice.')
             yield
 
     async def invoke(self, action, owner, key, data=None):
@@ -156,6 +160,11 @@ def create_app(service=None):
 
     solo_web.register_pages(app, require_access, standalone=True)
 
+    def trace_notice():
+        if site and os.getenv('FDE_TRACE_PUBLIC_TURNS') == '1':
+            return TRACE_NOTICE
+        return getattr(service, 'trace_notice', None)
+
     @app.get('/pilot.js')
     async def script():
         require_access()
@@ -171,6 +180,8 @@ def create_app(service=None):
         if os.getenv('FDE_PILOT_ATTACHMENTS') == '1':
             settings['attachment_max_bytes'] = solo_web.ATTACHMENT_BYTES
             settings['attachment_max_files'] = solo_web.ATTACHMENT_MAX_FILES
+        if trace_notice():
+            settings['trace_notice'] = trace_notice()
         return settings
 
     @app.get('/api/solo/capabilities')
@@ -189,8 +200,11 @@ def create_app(service=None):
     @app.post(JOBS)
     async def submit(request: Request):
         require_access()
+        payload = await body(request)
+        if trace_notice() and (not isinstance(payload, dict) or payload.get('trace_notice') != trace_notice()):
+            raise HTTPException(409, 'The data notice has changed. Reload before submitting.')
         result = await service.invoke('submit', request.headers.get('X-FDE-Pilot'),
-                                      request.headers.get('Idempotency-Key'), await body(request))
+                                      request.headers.get('Idempotency-Key'), payload)
         return JSONResponse(result, status_code=202, headers={'Location': f"{JOBS}/{result['id']}", 'Retry-After': '1'})
 
     @app.get(JOBS + '/{job}')
