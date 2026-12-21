@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from fde.browser import AZURE_ICONS
-from fde.runtime import public_question
+from fde.runtime import SourceError, public_question
 from research.editor_design import unique_review_fields
 
 
@@ -105,6 +105,6 @@ def extract(text):
             diagram = Topology.model_validate(data)
             public_question(diagram.model_dump_json())
             return prose, {'topology': diagram.model_dump(exclude_none=True)}
-        except (ValueError, RecursionError):
+        except (SourceError, ValueError, RecursionError):
             pass
     return prose, {'topology_error': True}

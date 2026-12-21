@@ -17,6 +17,9 @@ class SourceError(Exception):
 
 
 def public_question(question):
+    question = re.sub(r'(?i)(?<![^\s(\[{"*`])(?:Database|OracleDB)@Azure'
+                      r'(?=$|[\s)\]}"*`,;:!?]|\.(?!\S))',
+                      lambda match: match.group().replace("@", " "), question)
     if re.search(r"(?i)(?:\S+@\S+|https?://|\b(?:password|api[_-]?key|token|secret)\s*[:=]|\bbearer\s+\S+|"
                  r"-----BEGIN |\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b)", question):
         raise SourceError("Remove identifiers, URLs and credentials. Only public or synthetic questions are allowed.")

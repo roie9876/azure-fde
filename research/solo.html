@@ -400,9 +400,16 @@ pre { font-family:Consolas,"Courier New",Courier,monospace; max-height:32vh; ove
         <form id="composer">
           <textarea id="question" aria-label="Azure or Microsoft question" aria-describedby="cost" placeholder="Ask about Azure or Microsoft..." maxlength="4000" rows="4" dir="auto" required></textarea>
           <div class="row wrap" id="controls">
+            <input id="attachment-file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" hidden>
+            <button type="button" id="attach" data-icon="paperclip" title="Attach a PDF, PNG, or JPEG" aria-label="Attach a file" hidden></button>
             <label id="web-choice" hidden><input type="checkbox" id="web" aria-describedby="web-notice" autocomplete="off">Allow Web IQ</label>
             <label id="review-choice" hidden title="Review the proposed decisions before approving a separately metered model call"><input type="checkbox" id="review">Offer independent review</label>
             <button id="send" class="primary" data-icon="send-horizontal" title="Submit one metered Azure question" disabled><span>Ask</span></button>
+          </div>
+          <div class="row wrap" id="attachment-selection" hidden>
+            <small id="attachment-name" style="overflow-wrap:anywhere;min-width:0"></small>
+            <button type="button" id="remove-attachment" data-icon="trash-2" title="Remove attachment" aria-label="Remove attachment"></button>
+            <label><input id="attachment-consent" type="checkbox" autocomplete="off"> Public or synthetic file only</label>
           </div>
           <small id="web-notice" hidden>Web IQ is separately metered. Public search terms may leave the Azure compliance boundary.</small>
         </form>
@@ -724,7 +731,7 @@ function discussion(item) {
   return turns;
 }
 function publicTurn({question,result}) {
-  if(isProse(result))return {question,answers:result.prior_answers.map(({status,answer})=>({status,answer}))};
+  if(isProse(result))return {question:result.prior_question||question,answers:result.prior_answers.map(({status,answer})=>({status,answer}))};
   const answers=result.answers.map(({id,status,answer})=>({
     status:result.review.open?.includes(id)?'open':status,answer
   }));
@@ -1026,11 +1033,17 @@ function earlierTurns(item) {
   });
 }
 function updateForm() {
+  const file=byId('attachment-file').files[0];
+  byId('attach').hidden=!config?.attachment_max_bytes;
+  byId('attach').disabled=!!controller;
+  byId('remove-attachment').disabled=!!controller;
+  byId('attachment-selection').hidden=!file;
+  byId('attachment-name').textContent=file?.name||'';
   byId('review-choice').hidden=byId('review').disabled=!config||config.standalone;
-  byId('web-choice').hidden=byId('web').disabled=!config?.standalone||publicSite();
+  byId('web-choice').hidden=byId('web').disabled=!config?.standalone||publicSite()||!!file;
   if(byId('web').disabled)byId('web').checked=false;
   byId('web-notice').hidden=byId('web').disabled||!byId('web').checked;
-  byId('send').disabled=!config||!!controller||!question.value.trim();
+  byId('send').disabled=!config||!!controller||!question.value.trim()||!!file&&!byId('attachment-consent').checked;
   byId('count').textContent=`${question.value.length.toLocaleString()} / 4,000`;
   if(config) {
     const count=Math.min(contextLimit,discussion(current).filter(turn=>!turn.result?.out_of_scope).length);
@@ -1175,9 +1188,27 @@ async function readEvents(response,attempt) {
   }
 }
 byId('composer').oninput=updateForm;
+byId('attach').onclick=()=>byId('attachment-file').click();
+byId('remove-attachment').onclick=()=>{
+  byId('attachment-file').value='';
+  byId('attachment-consent').checked=false;
+  updateForm();
+};
+byId('attachment-file').onchange=()=>{
+  const file=byId('attachment-file').files[0];
+  byId('attachment-consent').checked=false;
+  if(file&&(!file.size||file.size>config.attachment_max_bytes||!['application/pdf','image/png','image/jpeg'].includes(file.type))) {
+    byId('attachment-file').value='';
+    byId('error').textContent=`Choose a PDF, PNG, or JPEG up to ${config.attachment_max_bytes/1048576} MiB.`;
+  } else {
+    byId('error').textContent='';
+  }
+  updateForm();
+};
 byId('composer').onsubmit=async event=>{
   event.preventDefault();
   if(controller||byId('send').disabled)return;
+  const file=byId('attachment-file').files[0];
   const previous=current;
   const item={id:crypto.randomUUID(),question:question.value.trim(),model:config.model};
   const data={question:item.question,public_metered:true};
@@ -1195,8 +1226,19 @@ byId('composer').onsubmit=async event=>{
   byId('phase').textContent='Checking topic'; byId('time').textContent='0 s';
   const timer=setInterval(()=>byId('time').textContent=`${Math.floor((performance.now()-start)/1000)} s`,1000);
   try {
-    const response=await post('/api/solo',data,controller.signal);
+    if(file) {
+      data.attachment_data=await new Promise((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(reader.result.split(',',2)[1]);
+        reader.onerror=()=>reject(Error('Could not read the attachment.'));
+        reader.readAsDataURL(file);
+      });
+      data.attachment_type=file.type;
+      data.public_attachment=true;
+    }
+    const response=await post(file?'/api/solo/attachment':'/api/solo',data,controller.signal);
     item.result=await readEvents(response,attempt);
+    if(file)byId('remove-attachment').onclick();
   } catch(error) {
     item.error=controller.signal.aborted?'Stopped. Requests already sent may be billed.':error.message;
     attempt.status??=controller.signal.aborted?'Stopped':'Response interrupted';

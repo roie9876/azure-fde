@@ -1,20 +1,24 @@
 """Local FDE API with explicit public follow-up context, no workspace history or case storage."""
 
 import asyncio
+import base64
+import binascii
 import json
 import os
 import re
 import secrets
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from time import monotonic
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
-from fastapi import HTTPException
-from fastapi.responses import FileResponse, Response, StreamingResponse
-from openai import APIConnectionError, APIStatusError, APITimeoutError
-from pydantic import BaseModel, Field
+from fastapi import HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError
+from pydantic import BaseModel, Field, ValidationError
 
+from fde import learn
 from fde.model import ModelUnavailable
 from fde.runtime import public_question
 from research import agent, focused, local_skills, solo, solo_flexible, topology
@@ -23,6 +27,53 @@ from research import agent, focused, local_skills, solo, solo_flexible, topology
 LegacyMode = Literal["structured", "simplified", "research"]
 Mode = Literal[LegacyMode, "focused"]
 RESEARCH_MODES = ("research", "focused")
+ATTACHMENT_MIB = 10
+ATTACHMENT_BYTES = ATTACHMENT_MIB * 1024 * 1024
+ATTACHMENT_ENCODED_BYTES = 4 * ((ATTACHMENT_BYTES + 2) // 3)
+ATTACHMENT_REQUEST_BYTES = ATTACHMENT_ENCODED_BYTES + 1024 * 1024
+ATTACHMENT_SIGNATURES = {'application/pdf': b'%PDF-', 'image/png': b'\x89PNG\r\n\x1a\n', 'image/jpeg': b'\xff\xd8\xff'}
+
+
+def question_references(question):
+    links = {}
+
+    def replace(match):
+        value = match[0].rstrip('.,;!?')
+        try:
+            parts = urlsplit(value)
+            canonical = learn.article_url(value)
+        except ValueError:
+            canonical = ''
+        if not canonical or not learn.is_guide_url(canonical + ('?' + parts.query if parts.query else '')):
+            raise HTTPException(422, 'Use a public HTTPS Microsoft Learn article link with no query parameters except a documentation view.')
+        if parts.query:
+            canonical += '?' + parts.query
+        if canonical not in links:
+            if len(links) == 3:
+                raise HTTPException(422, 'Include at most three Microsoft Learn links per question.')
+            links[canonical] = None
+        return match[0][len(value):]
+
+    clean = re.sub(r'https?://[^\s<>\[\]()`"\']+', replace, question, flags=re.I).strip()
+    if links and not any(character.isalnum() for character in clean):
+        raise HTTPException(422, 'Add a question alongside the Microsoft Learn link.')
+    return clean, tuple(links)
+
+
+def attachment_part(media_type, encoded):
+    if (not isinstance(media_type, str) or media_type not in ATTACHMENT_SIGNATURES
+            or not isinstance(encoded, str) or len(encoded) > ATTACHMENT_ENCODED_BYTES):
+        raise HTTPException(422, f'Attach one PDF, PNG, or JPEG up to {ATTACHMENT_MIB} MiB.')
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error):
+        raise HTTPException(422, 'The attachment could not be decoded.') from None
+    if len(raw) > ATTACHMENT_BYTES or not raw.startswith(ATTACHMENT_SIGNATURES[media_type]):
+        raise HTTPException(422, 'The attachment size or file type is invalid.')
+    uri = f'data:{media_type};base64,{encoded}'
+    if media_type == 'application/pdf':
+        return dict(type='input_file', filename='attachment.pdf', file_data=uri)
+    return dict(type='input_image', detail='auto', image_url=uri)
 
 
 class PublicRequest(BaseModel, extra="forbid", strict=True, str_strip_whitespace=True):
@@ -100,6 +151,8 @@ def failure_details(error):
         if error.status_code in (401, 403):
             return "model_access", "Azure OpenAI denied access. Check your sign-in and model permissions."
         return f"model_http_{error.status_code}", f"Azure OpenAI returned HTTP {error.status_code}."
+    if isinstance(error, APIError):
+        return "model_response_error", "The Azure OpenAI client could not complete the model response."
     if isinstance(error, solo.OutputLimit):
         return "output_limit", "The model reached its output limit. No partial answer was released."
     if isinstance(error, solo.ResponseFailure):
@@ -130,6 +183,21 @@ def create_app(model, *, app_service=None):
 def register(app, model, chat_allowed, *, standalone=False, site=None):
     pending = {}
     running = asyncio.Lock()
+    public_slots = asyncio.BoundedSemaphore(2)
+
+    class PublicTurnResponse(StreamingResponse):
+        async def __call__(self, scope, receive, send):
+            if public_slots.locked():
+                response = JSONResponse({'detail': 'Both FDE question slots are busy. Please try again shortly.'},
+                                        status_code=429)
+                await response(scope, receive, send)
+                return
+            async with public_slots:
+                await asyncio.to_thread(site.reserve)
+                try:
+                    await super().__call__(scope, receive, send)
+                finally:
+                    await self.body_iterator.aclose()
 
     def enabled():
         try:
@@ -208,6 +276,8 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
         if standalone:
             settings.update(modes=["focused"], default_mode="focused", max_calls=agent.MAX_CALLS, diagram_icons=topology.ICONS,
                             research=dict(max_calls=agent.MAX_CALLS, max_tools=agent.MAX_TOOLS, max_web=0 if site else agent.MAX_WEB_CALLS))
+            if os.getenv('FDE_ATTACHMENTS') == '1':
+                settings['attachment_max_bytes'] = ATTACHMENT_BYTES
         return settings
 
     @app.get("/api/solo/capabilities")
@@ -242,7 +312,7 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
         decision.set_result(choice.approved)
         return {"accepted": True}
 
-    async def events(data):
+    async def events(data, attachment=None, reference_urls=()):
         queue = asyncio.Queue()
         start = monotonic()
         trace = solo.RunTrace()
@@ -294,6 +364,8 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
                             result = await agent.run(model, data.question, context=data.context, progress=progress,
                                                      trace=trace, web=data.web_search, focused=data.mode == "focused",
                                                      include_topology=isinstance(data, FocusedQuestion) and data.include_topology,
+                                                     **({'attachment': attachment} if attachment else {}),
+                                                     **({'reference_urls': reference_urls} if reference_urls else {}),
                                                      **({'skill_edits': data.skill_edits} if site else {}))
                             result["web_search"] = data.web_search
                         else:
@@ -303,6 +375,8 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
                             follow_up = focused.follow_up if data.mode == "focused" else solo_flexible.follow_up
                             prior, = follow_up(data.question, result)
                             result["prior_answers"] = [row.model_dump() for row in prior.answers]
+                            if reference_urls:
+                                result['prior_question'] = prior.question
                     else:
                         result = await solo.run(model, data.question, context=data.context, progress=progress,
                                                 approve=approve if data.request_review else None, trace=trace)
@@ -341,11 +415,11 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
             finally:
                 queue.put_nowait(None)
 
-        if running.locked():
+        if not site and running.locked():
             emit("error", message="Another FDE question is running.")
             yield queue.get_nowait()
             return
-        async with running:
+        async with nullcontext() if site else running:
             job = asyncio.create_task(answer())
             try:
                 while (line := await queue.get()) is not None:
@@ -358,6 +432,32 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
 
     @app.post("/api/solo")
     async def ask(data: request_type):
+        return await submit(data)
+
+    @app.post('/api/solo/attachment')
+    async def ask_with_attachment(request: Request):
+        require_access()
+        if not standalone or os.getenv('FDE_ATTACHMENTS') != '1':
+            raise HTTPException(404, 'Attachments are not enabled.')
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > ATTACHMENT_REQUEST_BYTES:
+                raise HTTPException(413, 'The attachment request is too large.')
+            body.extend(chunk)
+        try:
+            payload = json.loads(body)
+            if not isinstance(payload, dict) or payload.pop('public_attachment', None) is not True:
+                raise ValueError
+            media_type = payload.pop('attachment_type', None)
+            encoded = payload.pop('attachment_data', None)
+            data = (PublicSiteQuestion if site else FocusedQuestion).model_validate(payload)
+        except (ValueError, RecursionError, ValidationError):
+            raise HTTPException(422, 'Submit an Azure question and confirm the attachment is public or synthetic.') from None
+        if data.web_search or data.request_review:
+            raise HTTPException(422, 'Attachments cannot be used with Web IQ or independent review.')
+        return await submit(data, attachment_part(media_type, encoded))
+
+    async def submit(data, attachment=None):
         require_access()
         if not data.public_metered:
             raise HTTPException(403, "Confirm a public or synthetic question and metered Azure usage.")
@@ -365,14 +465,15 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
             raise HTTPException(422, "This request requires standalone FDE without independent review.")
         if data.web_search and data.mode not in RESEARCH_MODES:
             raise HTTPException(422, "Web discovery is unavailable for this request.")
-        public_question(data.question)
+        question, reference_urls = question_references(data.question) if data.mode == 'focused' else (data.question, ())
+        public_question(question)
+        if reference_urls:
+            data = data.model_copy(update={'question': question})
         if site:
             guides = local_skills.catalog()
             if any(not guides.get(name, {}).get('editable') for name in data.skill_edits):
                 raise HTTPException(422, 'Unsupported skill edit.')
-            if running.locked():
-                raise HTTPException(429, 'Another FDE question is running. Please try again shortly.')
-            await asyncio.to_thread(site.reserve)
-        return StreamingResponse(events(data), media_type="application/x-ndjson")
+            return PublicTurnResponse(events(data, attachment, reference_urls), media_type="application/x-ndjson")
+        return StreamingResponse(events(data, attachment, reference_urls), media_type="application/x-ndjson")
 
     return enabled

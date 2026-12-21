@@ -59,6 +59,14 @@ MCP stands for Model Context Protocol. The public agent uses public information,
 
 </details>
 
+## Attachments and references
+
+Use the paperclip to attach one public or synthetic PDF, PNG, or JPEG up to **10 MiB**. Name the Azure topic in your question. FDE searches from the typed question and sends the file inline to Azure OpenAI only for the final answer. FDE does not keep the file in chat history; attach it again for a follow-up that needs it. Never upload secrets, private screenshots, or customer data. Larger PDFs may take longer or hit the turn timeout; use only the relevant pages.
+
+Paste up to three public HTTPS Microsoft Learn links directly into a question. FDE reads those articles and can cite their passages. Links to other sites are not supported.
+
+On a self-hosted instance, enable uploads with the App Service setting `FDE_ATTACHMENTS=1`. The model deployment must support both image and PDF inputs. Microsoft Learn links do not need this setting.
+
 ## Deploy your own
 
 1. Select **Deploy to Azure** above. Choose a subscription and a dedicated resource group where you can create resources and assign roles.
