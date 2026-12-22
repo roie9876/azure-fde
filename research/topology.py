@@ -32,6 +32,51 @@ ICONS = {
     'management_group': 'general/Management_Groups', 'subscription': 'general/Subscriptions',
     'domain_services': 'identity/Entra_Domain_Services', 'virtual_desktop': 'other/Windows_Virtual_Desktop',
     'recovery_vault': 'storage/Recovery_Services_Vaults',
+    'ad_ds': 'identity/Azure_Active_Directory', 'entra_connect': 'other/Entra_Connect_Sync',
+    'conditional_access': 'security/Conditional_Access', 'mfa': 'security/Multifactor_Authentication',
+    'pim': 'identity/Entra_Privileged_Identity_Management', 'groups': 'identity/Groups',
+    'app_registration': 'identity/App_Registrations', 'external_identities': 'identity/External_Identities',
+    'sentinel': 'security/Azure_Sentinel', 'defender': 'security/Azure_Defender',
+    'waf': 'networking/Web_Application_Firewall_Policies_WAF', 'ddos': 'networking/DDoS_Protection_Plans',
+    'firewall_policy': 'networking/Azure_Firewall_Policy', 'app_security_group': 'security/Application_Security_Groups',
+    'network_security_perimeter': 'other/Network_Security_Perimeters',
+    'route_table': 'networking/Route_Tables', 'route_server': 'networking/Virtual_Router',
+    'network_manager': 'other/Azure_Network_Manager', 'network_watcher': 'networking/Network_Watcher',
+    'traffic_manager': 'networking/Traffic_Manager_Profiles', 'cdn': 'networking/CDN_Profiles',
+    'nic': 'networking/Network_Interfaces', 'private_link_service': 'networking/Private_Link_Service',
+    'policy': 'management_governance/Policy', 'lighthouse': 'management_governance/Azure_Lighthouse',
+    'arc': 'management_governance/Azure_Arc', 'alerts': 'management_governance/Alerts',
+    'automation': 'management_governance/Automation_Accounts', 'update_manager': 'other/Update_Center',
+    'advisor': 'management_governance/Advisor', 'service_health': 'general/Service_Health',
+    'workbook': 'analytics/Azure_Workbooks', 'data_collection_rule': 'other/Data_Collection_Rules',
+    'grafana': 'other/Grafana', 'cost_management': 'general/Cost_Management', 'budget': 'general/Cost_Budgets',
+    'backup': 'other/Azure_Backup_Center', 'backup_vault': 'other/Backup_Vault',
+    'azure_migrate': 'migrate/Azure_Migrate', 'azure_devops': 'devops/Azure_DevOps',
+    'vmss': 'compute/VM_Scale_Sets', 'availability_set': 'compute/Availability_Sets', 'disk': 'compute/Disks',
+    'image_gallery': 'compute/Azure_Compute_Galleries', 'host_pool': 'compute/Host_Pools',
+    'vmware': 'azure_vmware_solution/AVS', 'batch': 'compute/Batch_Accounts',
+    'container_instance': 'containers/Container_Instances', 'container_app': 'other/Worker_Container_App',
+    'app_service_plan': 'app_services/App_Service_Plans',
+    'app_service_environment': 'app_services/App_Service_Environments', 'static_web_app': 'preview/Static_Apps',
+    'logic_app': 'integration/Logic_Apps',
+    'sql_server': 'databases/SQL_Server', 'sql_vm': 'databases/Azure_SQL_VM', 'sql_mi': 'databases/SQL_Managed_Instance',
+    'mysql': 'databases/Azure_Database_MySQL_Server', 'redis': 'databases/Azure_Managed_Redis',
+    'data_factory': 'databases/Data_Factory', 'synapse': 'analytics/Azure_Synapse_Analytics',
+    'databricks': 'analytics/Azure_Databricks', 'data_explorer': 'databases/Azure_Data_Explorer_Clusters',
+    'stream_analytics': 'analytics/Stream_Analytics_Jobs', 'power_bi': 'power_platform/PowerBI',
+    'database_migration': 'databases/Azure_Database_Migration_Services', 'blob': 'general/Blob_Block',
+    'file_share': 'storage/Azure_Fileshare', 'netapp_files': 'storage/Azure_NetApp_Files',
+    'storage_queue': 'general/Storage_Queue', 'file_sync': 'storage/Storage_Sync_Services', 'data_box': 'storage/Data_Box',
+    'event_grid': 'integration/Event_Grid_Topics', 'app_configuration': 'integration/App_Configuration',
+    'signalr': 'web/SignalR', 'relay': 'integration/Relays', 'notification_hub': 'app_services/Notification_Hubs',
+    'iot_hub': 'iot/IoT_Hub', 'iot_edge': 'iot/IoT_Edge',
+    'openai': 'ai_machine_learning/Azure_OpenAI', 'foundry': 'ai_machine_learning/AI_Foundry',
+    'ai_search': 'app_services/Search_Services', 'ai_services': 'ai_machine_learning/Cognitive_Services',
+    'machine_learning': 'ai_machine_learning/Machine_Learning',
+    'document_intelligence': 'ai_machine_learning/Form_Recognizers', 'bot': 'ai_machine_learning/Bot_Services',
+    'ai_gateway': 'integration/AI_Gateway',
+    'server': 'general/Server_Farm', 'device': 'intune/Devices', 'browser': 'general/Browser',
+    'internet': 'general/Globe', 'intune': 'intune/Intune',
 }
 
 MAX_VIEWS = 4
@@ -51,7 +96,9 @@ groups to subscriptions). Set bidirectional:true only for a two-way relationship
 For a node inside a VNet include optional vnet and subnet string fields, using identical names for shared
 boundaries. Do not place a service inside a subnet just because it has a private endpoint there. Use labels
 under 48 characters. Pick the closest service kind, distinguishing external sites and local gateways from
-Azure services. Represent each component once per view and use boundaries for containment. Configuration
+Azure services. identity means a managed identity, ad_ds self-managed Active Directory, domain_services
+Microsoft Entra Domain Services, external outside users or systems and server an on-premises or other server.
+Represent each component once per view and use boundaries for containment. Configuration
 links are control edges, not traffic hops. Never add unrequested workloads or invent details to fill a diagram.
 Include only relationships supported by the answer.
 Node kinds: """ + ', '.join(ICONS) + '.'

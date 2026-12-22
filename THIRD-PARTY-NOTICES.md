@@ -14,6 +14,8 @@ Microsoft permits copying, distributing and displaying the icons **only for
 architectural diagrams, training materials or documentation** unless Microsoft
 grants explicit permission. All other rights are reserved. Do not use the icons
 as branding. See [Microsoft's icon terms](https://learn.microsoft.com/azure/architecture/icons/#icon-terms).
+The Power BI icon is also covered by the
+[Power Platform icon terms](https://learn.microsoft.com/power-platform/guidance/icons), which permit the same uses.
 
 The [draw.io library terms](https://github.com/jgraph/drawio/blob/a8eacfb7a481caaafceef5ab7dd7453d12bb1c50/README.md#license)
 also prohibit using the icon sets, stencils or derivatives as software assets in,
