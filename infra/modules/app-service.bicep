@@ -24,6 +24,10 @@ var telemetry = preserveSiteMonitoring ? [
   { name: 'APPINSIGHTS_INSTRUMENTATIONKEY', value: '@Microsoft.KeyVault(VaultName=${vaultName};SecretName=web-instrumentation)' }
 ] : []
 
+resource plan 'Microsoft.Web/serverfarms@2026-08-01' existing = {
+  name: last(split(appServicePlanId, '/'))
+}
+
 resource appService 'Microsoft.Web/sites@2026-08-01' = {
   name: appServiceName
   location: location
@@ -43,7 +47,8 @@ resource appService 'Microsoft.Web/sites@2026-08-01' = {
     clientAffinityEnabled: false
     siteConfig: {
       linuxFxVersion: 'PYTHON|3.12'
-      alwaysOn: true
+      // Free and Shared plans reject Always On.
+      alwaysOn: !contains(['Free', 'Shared'], plan.sku.tier)
       http20Enabled: true
       remoteDebuggingEnabled: false
       healthCheckPath: '/healthz'
