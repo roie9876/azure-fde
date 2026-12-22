@@ -13,7 +13,7 @@ from azure.core.exceptions import ResourceExistsError, ResourceModifiedError, Re
 from azure.storage.blob import ContainerClient
 
 from pilot.jobs import Conflict, Full
-from pilot.runner import JOB_SECONDS
+from pilot.runner import JOB_SECONDS, STANDARD_SECONDS
 
 
 class BlobJobs:
@@ -116,7 +116,7 @@ class BlobJobs:
                 state, etag = self._get(job)
                 if not state or state['status'] != 'queued':
                     continue
-                until = min(self.clock() + JOB_SECONDS + 60, state['created'] + 3600)
+                until = min(self.clock() + STANDARD_SECONDS + 60, state['created'] + 3600)
                 state.update(status='running', until=until, expires=max(state['expires'], until), ticket=secrets.token_hex(32))
                 try:
                     self._save(state, etag)
@@ -160,6 +160,8 @@ class BlobJobs:
                 elif action == 'checkpoint' and not state['resumed']:
                     state.update(checkpoint=evidence)
                 elif action in ('record', 'interrupt'):
+                    if event['type'] == 'progress' and event.get('step') == 'design':
+                        state['until'] = min(state['until'] + JOB_SECONDS - STANDARD_SECONDS, state['created'] + 3600)
                     state['events'].append(event)
                     state['status'] = {'progress': 'running', 'error': 'failed', 'result': 'succeeded'}[event['type']]
                 else:

@@ -118,6 +118,8 @@ class RunTrace:
     """Per-turn public counters and tool receipts, independent of whether an answer is released."""
 
     def __init__(self):
+        self.depth = 'standard'
+        self.attachment_count = 0
         self.usage = dict(lead=0, reviewer=0, tokens=0, tools=0)
         self.activity = []
         self.lead_outputs = []

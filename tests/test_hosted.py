@@ -84,6 +84,70 @@ class Hosted(unittest.IsolatedAsyncioTestCase):
         jobs.claim()
         self.assertFalse(self.container.objects)
 
+    def test_only_design_progress_extends_job_lease(self):
+        now = 10
+        jobs = self.storage.BlobJobs('fixture', None, clock=lambda: now)
+        job = jobs.submit('owner', 'key', dict(question='Azure?', public_metered=True))
+        _, ticket, _ = jobs.claim()
+        jobs.record(job, dict(type='progress', step='design'))
+        jobs.checkpoint(job, {'MS1': 'evidence'})
+        now += 670
+        self.assertIsNone(jobs.claim())
+        self.assertEqual(jobs.read('owner', job)['status'], 'running')
+        self.assertEqual(jobs.load(**ticket)[0]['question'], 'Azure?')
+        now += self.storage.JOB_SECONDS - self.storage.STANDARD_SECONDS
+        self.assertIsNone(jobs.claim())
+        self.assertEqual(jobs.read('owner', job)['status'], 'paused')
+
+    async def test_design_resume_uses_saved_passages_and_rejects_unavailable_summary_ref(self):
+        from research import agent
+
+        @asynccontextmanager
+        async def session(client):
+            yield SimpleNamespace()
+
+        async def complete(model, inputs, tools, final, limit, trace, progress, timing, prompt, **kwargs):
+            self.assertTrue(final)
+            self.assertFalse(tools)
+            stage = timing['phase']
+            self.assertEqual('synthetic-layout' in str(inputs), stage in ('intake', 'audit'))
+            if stage == 'intake':
+                data = dict(requirements=[dict(domain='Data', need='Retain the archive.', kind='constraint',
+                                               source='File 1', lookup='Azure Storage retention')])
+            elif stage == 'decisions':
+                self.assertIn('Verified rule.', str(inputs))
+                data = dict(decisions={'R1': dict(choice='Preserve data.', verify='Restore.', status='proposed',
+                                                  depends_on=[], evidence=['MS1:P1'])})
+            elif stage == 'audit':
+                data = dict(checks={'R1': dict(issue='', lookup='', invalidates=False)}, omissions=[])
+            else:
+                self.assertEqual(stage, 'synthesis')
+                data = 'Unsupported claim [MS1:P9].'
+            message = SimpleNamespace(type='message', role='assistant', status='completed')
+            return SimpleNamespace(output=[message], output_text=json.dumps(data)), 20
+
+        self.enterContext(patch.object(agent.solo, 'check_access'))
+        self.enterContext(patch.object(agent.learn, 'document_session', session))
+        self.enterContext(patch.object(agent.learn, 'discover_tools', new=AsyncMock(return_value=tuple(agent.learn.DOC_TOOLS))))
+        self.enterContext(patch.object(agent, 'complete', complete))
+        scope = self.enterContext(patch.object(agent, 'check_scope', new=AsyncMock(return_value=(True, 10))))
+        source = dict(title='Retention', url=agent.learn.BASE + 'azure/example', quote='Verified rule.')
+        layout = AsyncMock(return_value=([dict(type='input_text', text='synthetic-layout')],
+                                         [dict(file=1, tables=1, pages=3, partial=True)]))
+        job = SimpleNamespace(seconds=1500, layout=layout, checkpoint=AsyncMock(),
+                              evidence=dict(kind='design', passages={'MS1:P1': source}))
+        answer = await agent.run(None, 'Design Azure storage.', focused=True, job=job,
+                                 attachment=[dict(type='input_file', file_data='fixture')])
+        scope.assert_awaited_once()
+        job.checkpoint.assert_not_awaited()
+        self.assertEqual(answer['depth'], 'design')
+        self.assertFalse(answer['design']['review_complete'])
+        self.assertEqual(answer['design']['stopped'], 'summary evidence mismatch')
+        self.assertEqual(answer['usage']['tools'], 0)
+        self.assertTrue(answer['text'].startswith('**Partial PDF coverage.**'))
+        self.assertNotIn('Unsupported claim', str(answer))
+        self.assertEqual(answer['citations'], {'MS1:P1': source})
+
     async def test_site(self):
         host = 'example.azurewebsites.net'
         url = 'https://fixture.services.ai.azure.com/api/projects/test/agents/fde-background-pilot/endpoint/protocols/invocations?api-version=v1'

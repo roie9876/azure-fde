@@ -10,10 +10,12 @@ from openai import RateLimitError
 from pydantic import ValidationError
 
 from fde.runtime import public_question
+from fde.version import BUILD
 from research import agent, focused, local_skills, solo, solo_web
 
 
-JOB_SECONDS = 600
+JOB_SECONDS = agent.DESIGN_SECONDS
+STANDARD_SECONDS = agent.HOSTED_SECONDS
 TRACE_NOTICE = 'public-turn-v1'
 
 
@@ -48,7 +50,8 @@ async def rehearsal(payload, checkpoint, publish):
     return dict(type='result', mode='focused', text=(
         f'**Offline check only.** Attachments: {len(attachments)}. Learn links: {len(links)}. '
         f'Prior turns: {len(data.context)}. No model or documentation service was called.'),
-        usage=usage, citations={}, unmatched=[], activity=[], prior_answers=[], seconds=0, web_search=False)
+        usage=usage, citations={}, unmatched=[], activity=[], prior_answers=[], seconds=0, web_search=False,
+        version=BUILD)
 
 
 class Research:
@@ -56,15 +59,20 @@ class Research:
         self.model = model
         self.layout = layout
 
-    async def __call__(self, payload, checkpoint, publish):
+    async def __call__(self, payload, checkpoint, publish, *, design=True):
         data, links, attachments = prepare(payload)
         trace = solo.RunTrace()
         start = monotonic()
         pending = asyncio.Queue()
         sent = 0
+        limited = False
+        execution = asyncio.timeout(STANDARD_SECONDS)
 
         def progress(step, usage):
-            nonlocal sent
+            nonlocal sent, limited
+            limited = limited or step == 'design_limit'
+            if step == 'design':
+                execution.reschedule(execution.when() + JOB_SECONDS - STANDARD_SECONDS)
             completed = trace.activity[sent:]
             sent += len(completed)
             pending.put_nowait(dict(type='progress', step=step, usage=usage, completed_tools=completed,
@@ -102,9 +110,11 @@ class Research:
         async with asyncio.TaskGroup() as group:
             group.create_task(forward())
             try:
-                result = await agent.run(model, data.question, context=data.context, focused=True, web=False,
-                                         trace=trace, progress=progress, include_topology=data.include_topology,
-                                         skill_edits=data.skill_edits, attachment=attachments, reference_urls=links, job=job)
+                async with execution:
+                    result = await agent.run(model, data.question, context=data.context, focused=True, web=False,
+                                             trace=trace, progress=progress, include_topology=data.include_topology,
+                                             skill_edits=data.skill_edits, attachment=attachments, reference_urls=links, job=job,
+                                             design=design)
                 solo.check_access()
                 if not result.get('out_of_scope'):
                     prior, = focused.follow_up(data.question, result)
@@ -116,9 +126,11 @@ class Research:
                 while isinstance(error, ExceptionGroup) and len(error.exceptions) == 1:
                     error = error.exceptions[0]
                 code, message = solo_web.failure_details(error)
+                if execution.expired():
+                    code, message = 'turn_timeout', 'Research job deadline reached.'
                 terminal = dict(type='error', code=code, message=message, activity=trace.activity,
                                 timings=trace.timings, usage=trace.usage)
             finally:
                 pending.put_nowait(None)
         return dict(terminal, mode='focused', web_search=False, lead_outputs=trace.lead_outputs,
-                    seconds=round(monotonic() - start, 1))
+                    seconds=round(monotonic() - start, 1), version=BUILD, **({'design_limited': True} if limited else {}))

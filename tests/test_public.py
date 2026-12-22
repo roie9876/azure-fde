@@ -11,6 +11,7 @@ from zipfile import ZipFile
 import httpx
 import yaml
 
+from fde import version
 from fde.runtime import SourceError, public_question
 from research import agent, app_service, topology
 
@@ -42,6 +43,8 @@ class PublicAgent(unittest.IsolatedAsyncioTestCase):
                                   '/fde-topology.js', '/fde-azure2/vm.svg', '/solo-markdown.js'):
                         (await client.get(route)).raise_for_status()
                     config = (await client.get('/api/solo')).raise_for_status().json()
+                    self.assertTrue(config['version'].startswith(version.VERSION))
+                    self.assertEqual((await client.get('/healthz')).json()['version'], config['version'])
                     self.assertEqual(config['public_daily_turns'], None if unlimited else 1)
                     self.assertEqual(config['research']['max_web'], 0)
                     self.assertEqual((await client.get('/api/solo', headers={'origin': 'https://example.org'})).status_code, 403)

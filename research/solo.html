@@ -108,6 +108,7 @@ small,.muted { font-size:13px; color:var(--cp-text-muted) }
 #portal strong { font-size:17px; font-weight:600 }
 #portal strong svg { width:24px; height:24px }
 #model { font-size:12px; max-width:220px }
+#version { font-size:12px; opacity:.75; white-space:nowrap; min-width:0; overflow:hidden; text-overflow:ellipsis }
 #nav { grid-row:2; width:248px; background:var(--cp-nav); border-right:1px solid var(--cp-border); display:flex; flex-direction:column; padding:8px; gap:6px }
 #nav h3 { color:var(--cp-text-muted); font-size:12px; padding:12px 10px 2px; font-weight:600 }
 #recent { flex:1; overflow:auto }
@@ -176,7 +177,7 @@ input { margin:0; width:16px; height:16px; flex:none }
 #status { padding:4px 0; margin-bottom:8px; gap:6px 10px; flex-wrap:wrap }
 #status h2 { flex:none }
 #status h2 svg { color:var(--cp-action); width:24px; height:24px }
-#verdict { color:var(--cp-text-muted); font-weight:600; font-size:13px; flex-basis:120px }
+#verdict { color:var(--cp-text-muted); font-weight:600; font-size:13px; flex-basis:280px; overflow-wrap:anywhere }
 #copy-actions { gap:4px; flex-wrap:wrap }
 #copy-actions button,#copy-activity { min-height:36px; padding:6px 8px; gap:6px; font-size:13px }
 #copy-actions button { min-width:118px; justify-content:center }
@@ -192,6 +193,11 @@ input { margin:0; width:16px; height:16px; flex:none }
 .body { display:grid; gap:14px; align-content:start }
 .body p { white-space:pre-wrap }
 .topology { margin:6px 0 10px; border:1px solid var(--cp-border); background:var(--cp-surface); border-radius:8px; overflow:hidden }
+.view-stack { position:relative; overflow:hidden }
+.view-stack .topology[inert] { position:absolute; inset:0 0 auto; visibility:hidden }
+.view-tabs { display:flex; flex-wrap:wrap; gap:4px; border-bottom:1px solid var(--cp-border) }
+.view-tabs button { max-width:100%; overflow-wrap:anywhere; font-size:13px; border-radius:0; border-bottom:2px solid transparent }
+.view-tabs button[aria-pressed=true] { border-color:var(--cp-action) }
 .topology figcaption { padding:8px 12px; border-bottom:1px solid var(--cp-border); color:var(--cp-action) }
 .topology figcaption strong { flex-basis:150px; color:var(--cp-text); overflow-wrap:anywhere }
 .chart-controls { gap:0; margin-left:auto }
@@ -308,7 +314,8 @@ pre { font-family:Consolas,"Courier New",Courier,monospace; max-height:32vh; ove
   #examples { margin-top:16px }
 }
 @media(max-width:540px) {
-  #model-icon, #count, #compare span { display:none }
+  #model-icon, #model, #count, #compare span { display:none }
+  #portal strong, #portal button { flex:none }
   #compare,#open-catalog { padding:6px }
   header { gap:2px; flex-wrap:wrap }
   header h2.grow { flex:1 0 auto; font-size:16px; white-space:nowrap }
@@ -321,7 +328,16 @@ pre { font-family:Consolas,"Courier New",Courier,monospace; max-height:32vh; ove
   #controls label:first-child { width:100% }
   #billing { font-size:12px }
   #composer { padding:12px }
-  #status { flex-wrap:wrap }
+  #status { display:grid; grid-template-columns:minmax(0,1fr) auto }
+  #verdict { grid-row:2; grid-column:1/-1 }
+  #copy-actions { gap:2px }
+  #copy-actions button { width:36px; min-width:0; height:36px }
+  #copy-actions span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  .view-tabs { flex-wrap:nowrap; overflow-x:auto; scroll-snap-type:x proximity }
+  .view-tabs button { flex:none; scroll-snap-align:start }
+  .view-tabs+.view-stack figcaption { justify-content:center; padding:4px 8px }
+  .view-tabs+.view-stack figcaption>:is(svg,strong) { display:none }
+  .view-tabs+.view-stack .chart-controls { margin:0 }
   .prose table { font-size:13px }
   .prose th,.prose td { padding:6px 5px }
   .costs th,.costs td { padding:6px 3px }
@@ -342,7 +358,7 @@ pre { font-family:Consolas,"Courier New",Courier,monospace; max-height:32vh; ove
     <button class="icon" id="menu" title="Conversations" aria-controls="nav" data-icon="menu"></button>
     <strong class="row" data-icon="agent">Azure FDE</strong>
     <span class="grow"></span><button class="icon" id="theme"></button>
-    <span id="model" class="truncate"></span><span data-icon="desktop" id="model-icon"></span>
+    <span id="version" title="Azure FDE version"></span><span id="model" class="truncate"></span><span data-icon="desktop" id="model-icon"></span>
   </div>
   <div id="scrim" hidden></div>
   <aside id="nav" aria-label="Conversations">
@@ -384,7 +400,7 @@ pre { font-family:Consolas,"Courier New",Courier,monospace; max-height:32vh; ove
               <div id="copy-actions" class="row" role="group" aria-label="Copy FDE result">
                 <button id="copy-answer" data-icon="copy" title="Copy the answer and source links"><span>Copy answer</span></button>
                 <button id="copy-report" data-icon="clipboard-list" title="Copy this question, answer, evidence, tool activity and usage"><span>Copy report</span></button>
-                <button id="download" data-icon="download" title="Download this answer, diagram and sources as an offline HTML file" hidden>Download answer</button>
+                <button id="download" data-icon="download" title="Download this answer, diagram and sources as an offline HTML file" hidden><span>Download answer</span></button>
               </div>
             </div>
             <div id="answer" class="body"></div>
@@ -408,12 +424,11 @@ pre { font-family:Consolas,"Courier New",Courier,monospace; max-height:32vh; ove
         <h1 data-icon="workspace">What Azure decision are you weighing?</h1>
         <div id="input-check" role="status" hidden></div>
         <form id="composer">
-          <textarea id="question" aria-label="Azure or Microsoft question" aria-describedby="cost trace-notice" placeholder="Ask about Azure or Microsoft..." maxlength="4000" rows="4" dir="auto" required></textarea>
+          <textarea id="question" aria-label="Azure or Microsoft question" aria-describedby="cost web-notice trace-notice" placeholder="Ask about Azure or Microsoft..." maxlength="4000" rows="4" dir="auto" required></textarea>
           <small id="trace-notice" hidden>Public or synthetic data only. Foundry stores your question and final answer in clear text for authorized trace readers. Answers may quote uploads.</small>
           <div class="row wrap" id="controls">
             <input id="attachment-file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" multiple hidden>
             <button type="button" id="attach" data-icon="paperclip" title="Attach PDFs, PNGs, or JPEGs" aria-label="Attach files" hidden></button>
-            <label id="web-choice" hidden><input type="checkbox" id="web" aria-describedby="web-notice" autocomplete="off">Allow Web IQ</label>
             <label id="review-choice" hidden title="Review the proposed decisions before approving a separately metered model call"><input type="checkbox" id="review">Offer independent review</label>
             <button id="send" class="primary" data-icon="send-horizontal" title="Submit one metered Azure question" disabled><span>Ask</span></button>
           </div>
@@ -426,7 +441,7 @@ pre { font-family:Consolas,"Courier New",Courier,monospace; max-height:32vh; ove
               <button type="button" class="icon" id="remove-attachment" data-icon="trash-2" title="Remove all attachments" aria-label="Remove all attachments"></button>
             </div>
           </div>
-          <small id="web-notice" hidden>Web IQ is separately metered. Public search terms may leave the Azure compliance boundary.</small>
+          <small id="web-notice" hidden>Web IQ is automatic and separately metered. Public product terms may leave the Azure compliance boundary.</small>
         </form>
         <small id="billing"><span id="cost">Checking configuration...</span><span id="count">0 / 4,000</span></small>
         <div role="alert" id="error"></div>
@@ -487,6 +502,10 @@ const compact = matchMedia('(max-width:800px)');
 const labels = {reviewed:'Reviewed', conditional:'Conditional', unreviewed:'Provisional / not reviewed',
   incomplete:'Incomplete / no answer', revise:'Revision needed / no answer', error:'Not completed'};
 const phases = {scope:'Checking topic',layout:'Reading PDF tables and text',lead:'Considering the question', plan_design:'Planning decisions', load_skill:'Reading design guidance',
+  quick:'Preparing a short answer',standard:'Checking the decision',design:'Planning the architecture',
+  intake:'Reconciling requirements',evidence:'Checking service constraints',decisions:'Working through dependencies',
+  audit:'Reviewing the design',synthesis:'Preparing the design report',diagram:'Checking the architecture diagram',
+  start_design:'Expanding the design review',
   tools:'Consulting sources', validation:'Checking the answer',
   search_docs:'Finding Microsoft Learn guides', search_web:'Searching with Web IQ', read_doc:'Reading Microsoft Learn',
   writing:'Writing the response', throttled:'Waiting for model capacity',
@@ -503,7 +522,13 @@ const failures = {model_read_timeout:'Model response read timeout',model_timeout
   response_incomplete:'Incomplete model response',response_failed:'Failed model response',content_filter:'Response filtered',
   refusal:'Request declined',no_final_answer:'No final answer',unexpected_output:'Unexpected response item',
   unexpected_tool:'Unrecognized or out-of-bounds operation',
-  access_disabled:'FDE access disabled',run_failed:'FDE could not finish'};
+  access_disabled:'FDE access disabled',run_failed:'FDE could not finish',design_limit:'Daily full design limit reached'};
+const versionLabel=value=>value?'v'+value.replace('+',' local ').replace('.modified',' modified'):'';
+const designLimited="Full design reviews reached today's public limit, so this is a focused answer.";
+function documentNotes(result,pdfs) {
+  if(result?.documents?.length)return result.documents.map(doc=>`PDF ${doc.file}: ${doc.pages} pages, ${doc.tables} tables, ${doc.included_rows} of ${doc.rows} table rows sent to the model${doc.partial?' (partial)':''}`);
+  return result&&pdfs&&!pilot?['PDF sent directly to the model. Table extraction runs on the hosted site only.']:[];
+}
 const runs = JSON.parse(sessionStorage.getItem('fde-solo-results') || '[]');
 const contextLimit = 4;
 for(const item of runs) item.id??=crypto.randomUUID();
@@ -628,7 +653,7 @@ function renderCatalog() {
   const {skills,tools,learn,default_skill,ready,max_tools,max_lookups}=capabilities||{};
   if(view==='routing') {
     if(config.standalone) {
-      catalogRow('Azure FDE',`${capabilities.max_calls} lead calls, ${max_tools} tools, ${max_lookups} discovery calls and ${capabilities.max_pages} Learn documents maximum. No independent review.`);
+      catalogRow('Azure FDE',`Adaptive limits: up to ${capabilities.max_calls} model calls including review, ${max_tools} tools, ${max_lookups} discovery calls and ${capabilities.max_pages} Learn documents.`);
       catalogRow('Evidence','Article matches are candidates. Only passages read during this turn are eligible for citations.');
       catalogRow('Web IQ',capabilities.max_web?`Up to ${capabilities.max_web} additional model calls for Microsoft Learn discovery. Public product terms only.`:'Off for this turn.');
       return;
@@ -687,8 +712,7 @@ async function refreshCatalog() {
   renderCatalog();
   info.dataset.state=''; info.textContent=local?'Loading skills...':'Checking public tools...';
   try {
-    const web=config?.standalone&&byId('web').checked?'?web_search=true':'';
-    const path=local?'/api/solo/skills':'/api/solo/capabilities'+web;
+    const path=local?'/api/solo/skills':'/api/solo/capabilities';
     const response=await fetch(path,{cache:'no-store',redirect:'error'});
     const data=await response.json();
     if(request!==catalogRequest)return;
@@ -755,9 +779,32 @@ function publicTurn({question,result}) {
   }));
   return {question,answers,missing_inputs:result.missing_inputs||[]};
 }
+function sourceCount(result) {
+  const urls=new Set();
+  for(const [,source] of references(result)) {
+    const url=sourceURL(source.url);
+    if(url)urls.add(url.split('#')[0]);
+  }
+  if(!urls.size)return 'No sources cited';
+  const learnOnly=[...urls].every(url=>new URL(url).hostname==='learn.microsoft.com');
+  return `${urls.size} ${learnOnly?'Microsoft Learn ':'cited '}source${urls.size===1?'':'s'}`;
+}
 function verdict(result,brief=false) {
   if(result.out_of_scope)return 'Outside scope';
-  if(isProse(result))return 'Not reviewed';
+  if(result.design) {
+    if(!result.design.review_complete)return 'Incomplete design';
+    if(result.design.blocked)return 'Blocked';
+    return result.design.conditional?'Conditional':'Design checked';
+  }
+  if(isProse(result)) {
+    const depth=result.depth==='quick'?'Quick answer':result.depth==='standard'?'Standard research':'Answer';
+    if(brief)return depth;
+    const parts=[depth];
+    if(result.depth!=='quick'||references(result).length)parts.push(sourceCount(result));
+    if(result.unmatched?.length)parts.push('Unverified references');
+    parts.push('No independent review');
+    return parts.join(' \u00b7 ');
+  }
   const receipt=result.review;
   if(brief&&receipt.status==='unreviewed')return 'Provisional';
   return receipt.reason==='clarification'?'Awaiting details':labels[receipt.status]||'No verdict';
@@ -792,19 +839,35 @@ function webUsage({activity,usage}) {
   const requests=reported?calls.reduce((sum,step)=>sum+step.research.web_requests,0):'unknown';
   return `Web IQ: ${usage.web} model calls, ${requests} search requests`;
 }
+function designUsage({design,usage}) {
+  const budget=design?.budget;
+  if(!budget||!usage)return [];
+  return [`Model calls: ${usage.lead+usage.reviewer}/${budget.calls}`,`Tools: ${usage.tools}/${budget.tools}`,
+    `Learn lookups: ${budget.used_searches}/${budget.searches}`,`Learn guides: ${budget.used_documents}/${budget.documents}`,
+    `Output allowance: ${budget.used_output}/${budget.output} tokens`];
+}
 function stats(usage,seconds) {
   const area=byId('stats'); area.replaceChildren();
   add(area,'span',current.model);
+  if(current.result?.version&&current.result.version!==config?.version)add(area,'span',`Answered by ${versionLabel(current.result.version)}`);
+  for(const note of documentNotes(current.result,current.pdfs))add(area,'span',note);
   if(seconds!=null) add(area,'span',`${seconds} s`);
   if(!usage)return;
-  add(area,'span',`Model calls: ${usage.lead} lead`+(usage.reviewer?`, ${usage.reviewer} review`:''));
+  const counters=designUsage({design:current.result?.design,usage});
+  if(counters.length)for(const count of counters)add(area,'span',count);
+  else {
+    add(area,'span',`Model calls: ${usage.lead} lead`+(usage.reviewer?`, ${usage.reviewer} review`:''));
+    add(area,'span',`Tools: ${usage.tools}`);
+  }
   if(usage.web)add(area,'span',current.result?webUsage(current.result):`Web IQ calls: ${usage.web}`);
-  add(area,'span',`Tools: ${usage.tools}`);
-  add(area,'span',`Tokens: ${usage.tokens?.toLocaleString() ?? 'unknown'}`);
+  add(area,'span',`Total tokens: ${usage.tokens?.toLocaleString() ?? 'unknown'}`);
+  const design=current.result?.design;
+  if(design)add(area,'span',`${design.requirements} requirements / ${design.open} open / ${design.blocked} blocked / ${design.conditional} conditional`);
   const timings=current.result?.timings;
   if(timings?.length) {
     const duration=stage=>timings.filter(row=>row.stage===stage).reduce((total,row)=>total+row.ms,0);
     add(area,'span',`Lead: ${(duration('lead')/1000).toFixed(1)} s`);
+    if(usage.reviewer)add(area,'span',`Review: ${(duration('review')/1000).toFixed(1)} s`);
     add(area,'span',`Discovery and tools: ${((duration('discovery')+duration('tools'))/1000).toFixed(1)} s`);
   }
 }
@@ -944,8 +1007,17 @@ function prose(result,area,citations,prefix) {
     }
   }
   try {
-    if(lexer)render(block,lexer(result.text));
-    else text(add(block,'p',''),result.text);
+    if(lexer) {
+      // The design register is an audit appendix; keep the architecture itself in view.
+      const marker='\n### Requirements and decisions\n';
+      const split=result.design?result.text.indexOf(marker):-1;
+      render(block,lexer(split<0?result.text:result.text.slice(0,split)));
+      if(split>=0) {
+        const register=add(block,'details','','register');
+        add(register,'summary','Requirement register and decisions');
+        render(add(register,'div','','body'),lexer(result.text.slice(split+marker.length)));
+      }
+    } else text(add(block,'p',''),result.text);
   } catch {
     block.replaceChildren(); text(add(block,'p',''),result.text);
   }
@@ -1001,20 +1073,41 @@ function references(result) {
   return Object.entries((isProse(result)?result.citations:result.review?.citations)||{});
 }
 const charts=new WeakMap();
+function diagramNotice(result) {
+  if(result.design?.diagram==='unavailable')return 'No validated component diagram was available.';
+  if(result.topology_error)return 'One or more proposed views failed validation and were omitted.';
+  return '';
+}
 function answer(result,area,prefix='') {
   area.replaceChildren();
   const citations=references(result);
+  const notice=diagramNotice(result);
+  if(result.design_limited)add(area,'small',designLimited,'unverified');
+  if(notice)add(area,'small',notice,'unverified');
   if(result.topology) {
-    const figure=add(area,'figure','','topology');
-    add(figure,'small','Drawing architecture...');
-    const ready=import('/fde-topology.js').then(module=>module.render(figure,result.topology,icon,config.diagram_icons,download)).catch(()=>{
-      figure.replaceChildren();
-      add(figure,'small','Diagram unavailable. Check the layout assets.','unverified');
-      return null;
+    const views=[result.topology,...(result.additional_views||[])];
+    const tabs=views.length>1?add(area,'div','','view-tabs'):null;
+    const stack=tabs?add(area,'div','','view-stack'):area;
+    const figures=views.map(()=>add(stack,'figure','','topology'));
+    const pages=()=>Promise.all(figures.map(async (figure,index)=>({graph:await charts.get(figure),title:views[index].title})));
+    figures.forEach((figure,index)=>{
+      if(tabs) {
+        const button=add(tabs,'button',views[index].title);
+        button.setAttribute('aria-pressed',String(!index));
+        figure.inert=!!index;
+        button.onclick=()=>figures.forEach((item,position)=>{
+          item.inert=position!==index;
+          tabs.children[position].setAttribute('aria-pressed',String(position===index));
+        });
+      }
+      add(figure,'small','Drawing architecture...');
+      const ready=import('/fde-topology.js').then(module=>module.render(figure,views[index],icon,config.diagram_icons,download,pages)).catch(()=>{
+        figure.replaceChildren();
+        add(figure,'small','Diagram unavailable. Check the layout assets.','unverified');
+        return null;
+      });
+      charts.set(figure,ready);
     });
-    charts.set(figure,ready);
-  } else if(result.topology_error) {
-    add(area,'small','The proposed diagram was invalid. Only the written answer is shown.','unverified');
   }
   if(isProse(result))prose(result,area,citations,prefix);
   else decisions(result,area,citations,prefix);
@@ -1057,15 +1150,13 @@ function updateForm() {
   byId('attachment-selection').hidden=!hasFiles;
   byId('pdf-notice').hidden=!config?.trace_notice||!selectedFiles.some(file=>file.type==='application/pdf');
   byId('review-choice').hidden=byId('review').disabled=!config||config.standalone;
-  byId('web-choice').hidden=byId('web').disabled=!config?.standalone||publicSite()||hasFiles;
-  if(byId('web').disabled)byId('web').checked=false;
-  byId('web-notice').hidden=byId('web').disabled||!byId('web').checked;
+  byId('web-notice').hidden=!config?.research?.max_web;
   byId('send').disabled=!config||!!controller||!question.value.trim()||hasFiles&&!byId('attachment-consent').checked;
   byId('count').textContent=`${question.value.length.toLocaleString()} / 4,000`;
   if(config) {
     const count=Math.min(contextLimit,discussion(current).filter(turn=>!turn.result?.out_of_scope).length);
-    const extra=!config.standalone?' + 1 optional review':byId('web').checked?` + ${config.research.max_web} web calls`:'';
-    const budget=config.public_daily_turns?`${config.public_daily_turns} shared turns per UTC day`:`Up to ${config.max_calls} model calls per turn${extra}`;
+    const extra=!config.standalone?' + 1 optional review':config.research?.max_web?` + ${config.research.max_web} web calls`:'';
+    const budget=config.public_daily_turns?`${config.public_daily_turns} shared turns per UTC day`:`Up to ${config.max_calls} model calls per turn${extra}`+(config.public_daily_designs!=null?` / ${config.public_daily_designs} full designs per day`:'');
     byId('cost').textContent=config.offline?'No AI model connected. Files are checked, not analyzed.':
       `Metered Azure OpenAI / ${budget}`+(count?` / ${count} prior turn${count===1?'':'s'}`:'');
   }
@@ -1115,13 +1206,13 @@ function show(item,draft='') {
   question.placeholder=item&&!item.result?.out_of_scope?'Ask a follow-up or add missing details...':'Ask about Azure or Microsoft...';
   question.setAttribute('aria-label',item?'Follow-up question':'Azure or Microsoft question');
   byId('send').querySelector('span').textContent=config?.offline?'Check inputs':item?'Reply':'Ask';
-  byId('review').checked=byId('web').checked=false;
+  byId('review').checked=false;
   if(item) {
     byId('prompt').textContent=item.question;
     stats(item.result?.usage,item.result?.seconds);
     if(item.result) {
       byId('verdict').textContent=verdict(item.result);
-      byId('verdict').dataset.state=item.result.review?.status||'unreviewed';
+      byId('verdict').dataset.state=item.result.design?(!item.result.design.review_complete||item.result.design.blocked?'incomplete':'conditional'):item.result.review?.status||'unreviewed';
       byId('copy-answer').hidden=!(item.result.text||item.result.answers?.length);
       answer(item.result,byId('answer'));
       sessionStorage.setItem('fde-solo-current',item.id);
@@ -1186,7 +1277,7 @@ async function readEvents(events,attempt) {
         }
         attempt.usage=event.usage;
         const label=phases[event.step]||'Researching';
-        byId('phase').textContent=['scope','layout','lead','reviewer','writing','throttled'].includes(event.step)?label:`${label} / ${event.step}`;
+        byId('phase').textContent=label;
         stats(event.usage);
       } else if(event.type==='review')review(event);
       else if(event.type==='result')return {...event,timeline:attempt.timeline};
@@ -1283,7 +1374,7 @@ byId('composer').onsubmit=async event=>{
   const item={id:crypto.randomUUID(),question:question.value.trim(),model:config.model};
   const data={question:item.question,public_metered:true};
   if(config.trace_notice)data.trace_notice=config.trace_notice;
-  if(config.standalone)data.web_search=byId('web').checked;
+  if(config.standalone)data.web_search=!!config.research?.max_web;
   else data.request_review=byId('review').checked;
   if(publicSite())data.skill_edits=browserEdits();
   if(previous) {
@@ -1301,6 +1392,7 @@ async function runTurn(item,previous,data,files,original=null) {
   const timer=setInterval(()=>byId('time').textContent=`${Math.floor((performance.now()-start)/1000)} s`,1000);
   try {
     if(files.length) {
+      item.pdfs=files.filter(file=>file.type==='application/pdf').length;
       const attachments=await Promise.all(files.map(encodeFile));
       if(attachments.length===1) {
         data.attachment_data=attachments[0].data;
@@ -1360,8 +1452,8 @@ byId('download').onclick=async event=>{
   const button=event.currentTarget, item=current, area=byId('answer');
   button.disabled=true;
   try {
-    const figure=area.querySelector('.topology');
-    if(figure&&!await charts.get(figure))throw Error('The diagram is unavailable. Reload the page before exporting.');
+    const diagrams=await Promise.all(Array.from(area.querySelectorAll('.topology'),figure=>charts.get(figure)));
+    if(diagrams.some(graph=>!graph))throw Error('The diagram is unavailable. Reload the page before exporting.');
     if(current!==item)return;
     const report=document.implementation.createHTMLDocument('Azure FDE');
     const charset=report.createElement('meta'); charset.setAttribute('charset','utf-8');
@@ -1376,18 +1468,26 @@ byId('download').onclick=async event=>{
       body { padding:32px 22px; max-width:1080px; margin:auto; background:var(--cp-surface) }
       h1 { text-align:left; color:var(--cp-action); margin-bottom:12px }
       .prompt { margin-bottom:24px }
-      .chart-scene,.prose .table-scroll,pre { max-height:none; overflow:visible }
-      .chart-scene>svg { width:100%!important; height:auto!important; max-height:85vh }
+      .chart-scene,.prose .table-scroll,pre { max-height:none; overflow:auto }
+      .chart-scene>svg { width:clamp(var(--graph-min),100%,var(--graph-width)); height:auto }
       .topology { break-inside:avoid }
       .references a { display:block; padding:6px 0; overflow-wrap:anywhere }
-      @media print { body { padding:0 } .topology { print-color-adjust:exact } .chart-scene>svg { max-height:65vh } }
+      @media print {
+        body { padding:0 }
+        .topology { print-color-adjust:exact }
+        .chart-scene,.prose .table-scroll,pre { overflow:visible }
+        .chart-scene>svg { width:100%; max-height:65vh }
+      }
     `;
     report.head.append(styles);
     add(report.body,'h1','Azure FDE');
     add(report.body,'p',item.question,'prompt').dir='auto';
+    add(report.body,'p',verdict(item.result),'muted');
+    add(report.body,'p',[`Azure FDE ${versionLabel(item.result.version||config.version)}`,...documentNotes(item.result,item.pdfs)].join(' / '),'muted');
     const response=area.cloneNode(true);
-    response.querySelectorAll('button,.chart-controls,figcaption svg,a svg').forEach(node=>node.remove());
-    response.querySelectorAll('details').forEach(detail=>detail.open=true);
+    response.querySelectorAll('button,.view-tabs,.chart-controls,figcaption svg,a svg').forEach(node=>node.remove());
+    response.querySelectorAll('.topology[inert]').forEach(node=>node.removeAttribute('inert'));
+    response.querySelectorAll('details:not(.register)').forEach(detail=>detail.open=true);
     response.querySelectorAll('.references a').forEach(link=>{link.textContent=link.href;});
     response.querySelectorAll('.chart-scene>svg').forEach(chart=>chart.removeAttribute('style'));
     const images=new Map();
@@ -1409,6 +1509,18 @@ byId('download').onclick=async event=>{
 function answerText(result,evidence=false) {
   const lines=[verdict(result),''];
   const sources=references(result);
+  const notice=diagramNotice(result);
+  if(result.design_limited)lines.push(designLimited,'');
+  if(notice)lines.push(notice,'');
+  if(result.topology)for(const view of [result.topology,...(result.additional_views||[])]) {
+    lines.push(`## Diagram: ${view.title}`);
+    const labels=new Map(view.nodes.map(node=>[node.id,[node.vnet,node.subnet,node.label].filter(Boolean).join(' / ')]));
+    for(const edge of view.edges) {
+      const arrow=edge.bidirectional?'<->':'->';
+      lines.push(`- ${labels.get(edge.source)} ${arrow} ${labels.get(edge.target)}: ${edge.label} (${edge.kind||'traffic'})`);
+    }
+    lines.push('');
+  }
   if(isProse(result)) {
     lines.push(result.text);
     if(result.unmatched?.length)lines.push('',`Unverified references: ${result.unmatched.join(', ')}`);
@@ -1444,34 +1556,43 @@ function answerText(result,evidence=false) {
   }
   return lines.join('\n').trim();
 }
-function activityText({model,result,contextTurns}) {
+function activityText({model,result,contextTurns,pdfs}) {
   const {usage,seconds,timeline,activity}=result;
   const lines=[`Model: ${model||'not recorded'} | Agent: Azure FDE`];
+  if(result.version||config?.version)lines.push(`Version: ${versionLabel(result.version||config.version)}`);
+  lines.push(...documentNotes(result,pdfs));
   if(isResearch(result.mode)) {
-    lines.push(`Web IQ permission: ${result.web_search?'on':'off'}`);
+    lines.push(`Web IQ available: ${result.web_search?'yes':'no'}`);
     if(usage?.web!=null)lines.push(webUsage(result));
   }
   if(contextTurns!=null)lines.push(`Prior turns supplied: ${contextTurns}`);
+  if(result.depth)lines.push(`Depth: ${result.depth}`);
   if(seconds!=null)lines.push(`Elapsed: ${seconds} s`);
   if(result.code)lines.push(`Failure code: ${result.code}`);
   if(result.providerCode)lines.push(`Azure error code: ${result.providerCode}`);
   if(result.parameter)lines.push(`Rejected field: ${result.parameter}`);
   if(result.stage)lines.push(`Last step: ${result.stage}${result.stageSeconds!=null?` (${result.stageSeconds} s)`:''}`);
-  if(usage)lines.push(`${result.status?'Calls started':'Calls'}: ${usage.lead} lead, ${usage.reviewer} reviewer, ${usage.tools} tools | ${result.status?'Reported tokens':'Tokens'}: ${usage.tokens??'unknown'}`);
+  if(usage)lines.push(`${result.status?'Calls started':'Calls'}: ${usage.lead} lead, ${usage.reviewer} reviewer, ${usage.tools} tools | ${result.status?'Reported tokens':'Total tokens'}: ${usage.tokens??'unknown'}`);
+  const design=result.design;
+  if(design?.budget)lines.push(...designUsage(result),`Time limit: ${design.budget.seconds} s`,
+    `Review passes: ${design.reviews} | Open items: ${design.open} | Diagram: ${design.diagram}`);
+  if(design?.repair_limit)lines.push(`Further review limited by: ${design.repair_limit}`);
+  if(design?.stopped)lines.push(`Design interrupted: ${design.stopped}`);
   if(result.lead_outputs?.length) {
     const counts=result.lead_outputs.map(({used,limit},index)=>`#${index+1}: ${used??'unknown'}/${limit}`);
-    lines.push(`Lead output tokens (used/limit): ${counts.join(', ')}`);
+    lines.push(`${result.design?'Model':'Lead'} output tokens (used/limit): ${counts.join(', ')}`);
     if(isResearch(result.mode)) {
       const totals=result.lead_outputs.map(entry=>entry.reasoning);
-      const complete=totals.length===usage?.lead&&totals.every(Number.isInteger);
-      lines.push(`Lead reasoning tokens: ${complete?totals.reduce((sum,value)=>sum+value,0):'unknown'}`);
+      const complete=usage&&totals.length===usage.lead+(design?usage.reviewer:0)&&totals.every(Number.isInteger);
+      lines.push(`${design?'Model':'Lead'} reasoning tokens: ${complete?totals.reduce((sum,value)=>sum+value,0):'unknown'}`);
     }
   }
   if(result.timings?.length) {
     lines.push('','## Stage timing');
     for(const row of result.timings) {
       const fields=[row.stage,`${row.ms} ms`];
-      if(row.stage==='lead') {
+      if(row.phase)fields.push(row.phase);
+      if(row.stage==='lead'||row.stage==='review') {
         fields.push(`First event: ${row.first_event_ms??'unknown'} ms`,`First text: ${row.first_text_ms??'none'} ms`,
           `Input: ${row.input??'unknown'}`,`Cached: ${row.cached??'unknown'}`,row.terminal||'no terminal event');
         if(row.tool_free)fields.push('Tools off');
@@ -1544,7 +1665,7 @@ fetch('/api/solo',{cache:'no-store'}).then(response=>{
   if(data.jobs)pilot=await import('/pilot.js');
   if(data.trace_notice&&data.trace_notice!=='public-turn-v1')throw Error('Update the data notice.');
   byId('trace-notice').hidden=!data.trace_notice;
-  config=data; byId('model').textContent=data.model;
+  config=data; byId('model').textContent=data.model; byId('version').textContent=versionLabel(data.version);
   if(data.offline) {
     byId('editor').querySelector('h1').replaceChildren(icon('tasks'),'Offline input check');
     byId('send').title='Validate inputs locally without calling an AI model';

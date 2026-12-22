@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 from fde import learn
 from fde.model import ModelUnavailable
 from fde.runtime import public_question
+from fde.version import BUILD
 from research import agent, focused, local_skills, solo, solo_flexible, topology
 
 
@@ -118,6 +119,7 @@ class Question(LegacyQuestion):
 
 class FocusedQuestion(PublicRequest):
     mode: Literal["focused"] = "focused"
+    web_search: bool = True
     context: focused.PublicContext = Field(default_factory=list)
     include_topology: bool = True
 
@@ -298,19 +300,21 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
     @app.get("/api/solo")
     def config():
         require_access()
-        settings = dict(model=model.name, max_calls=solo.MAX_CALLS, standalone=standalone)
+        settings = dict(model=model.name, max_calls=solo.MAX_CALLS, standalone=standalone, version=BUILD)
         if site:
             settings['public_daily_turns'] = site.daily_turns
         if standalone:
-            settings.update(modes=["focused"], default_mode="focused", max_calls=agent.MAX_CALLS, diagram_icons=topology.ICONS,
-                            research=dict(max_calls=agent.MAX_CALLS, max_tools=agent.MAX_TOOLS, max_web=0 if site else agent.MAX_WEB_CALLS))
+            settings.update(modes=["focused"], default_mode="focused", max_calls=agent.LARGE_DESIGN_BUDGET.calls,
+                            diagram_icons=topology.ICONS, research=agent.limits(web=not site))
             if os.getenv('FDE_ATTACHMENTS') == '1':
                 settings['attachment_max_bytes'] = ATTACHMENT_BYTES
                 settings['attachment_max_files'] = ATTACHMENT_MAX_FILES
         return settings
 
     @app.get("/api/solo/capabilities")
-    async def capabilities(mode: Mode = "focused" if standalone else "structured", web_search: bool = False):
+    async def capabilities(mode: Mode = "focused" if standalone else "structured", web_search: bool | None = None):
+        if web_search is None:
+            web_search = standalone and not site and mode == 'focused'
         require_access()
         if site and (mode != 'focused' or web_search):
             raise HTTPException(422, 'Unsupported request.')
@@ -348,6 +352,7 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
         stage = "discovery"
         stage_start = start
         sent = 0
+        deadline = asyncio.timeout(agent.turn_seconds())
 
         def emit(kind, **fields):
             event = dict(type=kind, seconds=round(monotonic() - start, 1), **fields)
@@ -356,10 +361,12 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
         def progress(step, usage):
             nonlocal stage, stage_start, sent
             require_access()
+            if step == 'design' and not site:
+                deadline.reschedule(deadline.when() + agent.DESIGN_SECONDS - agent.turn_seconds())
             if step != "writing":
                 stage, stage_start = step, monotonic()
             completed = len(trace.activity)
-            if step != "lead":
+            if step not in ('lead', 'evidence', 'decisions', 'audit', 'synthesis'):
                 completed = sent if data.mode in RESEARCH_MODES else max(0, completed - 1)
             receipts = trace.activity[sent:completed]
             sent = completed
@@ -379,14 +386,14 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
                 pending.pop(ticket, None)
 
         async def answer():
-            deadline = asyncio.timeout(agent.turn_seconds())
             try:
                 async with deadline:
                     if standalone and data.mode not in RESEARCH_MODES:
                         accepted, _ = await agent.check_scope(model, data.question, data.context, trace, progress)
                         if not accepted:
                             require_access()
-                            emit('result', mode=data.mode, lead_outputs=trace.lead_outputs, **agent.scope_redirect(trace))
+                            emit('result', mode=data.mode, lead_outputs=trace.lead_outputs, version=BUILD,
+                                 **agent.scope_redirect(trace))
                             return
                     if data.mode != "structured":
                         if data.mode in RESEARCH_MODES:
@@ -395,7 +402,7 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
                                                      include_topology=isinstance(data, FocusedQuestion) and data.include_topology,
                                                      **({'attachment': attachment} if attachment else {}),
                                                      **({'reference_urls': reference_urls} if reference_urls else {}),
-                                                     **({'skill_edits': data.skill_edits} if site else {}))
+                                                     **({'skill_edits': data.skill_edits, 'design': False} if site else {}))
                             result["web_search"] = data.web_search
                         else:
                             result = await solo_flexible.run(model, data.question, context=data.context,
@@ -410,7 +417,7 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
                         result = await solo.run(model, data.question, context=data.context, progress=progress,
                                                 approve=approve if data.request_review else None, trace=trace)
                 require_access()
-                emit("result", mode=data.mode, lead_outputs=trace.lead_outputs, **result)
+                emit("result", mode=data.mode, lead_outputs=trace.lead_outputs, version=BUILD, **result)
             except Exception as error:
                 if not enabled():
                     emit("error", code="access_disabled", message="FDE access is disabled.")
@@ -479,8 +486,8 @@ def register(app, model, chat_allowed, *, standalone=False, site=None):
             data = (PublicSiteQuestion if site else FocusedQuestion).model_validate(payload)
         except (ValueError, RecursionError, ValidationError):
             raise HTTPException(422, 'Submit an Azure question and confirm all files are public or synthetic.') from None
-        if data.web_search or data.request_review:
-            raise HTTPException(422, 'Attachments cannot be used with Web IQ or independent review.')
+        if data.request_review:
+            raise HTTPException(422, 'Attachments cannot be used with independent review.')
         return await submit(data, attachments)
 
     async def submit(data, attachment=None):

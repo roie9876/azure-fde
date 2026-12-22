@@ -1,6 +1,7 @@
 """Stateless Foundry Invocations worker. The gateway owns the queue and retry policy."""
 
 import asyncio
+import functools
 import json
 import os
 import re
@@ -150,7 +151,8 @@ def build_server(run, load, get_tracer):
     async def invoke(request: Request):
         try:
             data = await body(request)
-            if not isinstance(data, dict) or set(data) != {'job', 'ticket'}:
+            if (not isinstance(data, dict) or set(data) - {'design'} != {'job', 'ticket'}
+                    or data.get('design') not in (None, False)):
                 raise ValueError('Expected a gateway job.')
             payload, checkpoint = await asyncio.to_thread(load, data['job'], data['ticket'])
             if (os.getenv('FDE_TRACE_PUBLIC_TURNS') == '1' and isinstance(payload, dict)
@@ -162,7 +164,8 @@ def build_server(run, load, get_tracer):
             return JSONResponse({'detail': 'Invalid public request.'}, status_code=422)
         except Exception:
             return JSONResponse({'detail': 'Hosted dependencies unavailable.'}, status_code=503)
-        return StreamingResponse(stream(run, payload, checkpoint, tracer), media_type='text/event-stream',
+        turn = functools.partial(run, design=False) if data.get('design') is False else run
+        return StreamingResponse(stream(turn, payload, checkpoint, tracer), media_type='text/event-stream',
                                  headers={'Cache-Control': 'no-store'})
 
     return server

@@ -210,7 +210,10 @@ def verify_site(subscription, group, config):
         raise RuntimeError('The app is not yet serving the Foundry job gateway. Recheck with --verify.')
     if settings.get('trace_notice') != 'public-turn-v1':
         raise RuntimeError('The public tracing notice is not active. Verify the gateway version before use.')
-    print(f'Hosted gateway ready: {url}')
+    expected = re.search(r"^VERSION = '([0-9.]+)'$", (ROOT / 'fde/version.py').read_text(encoding='utf-8'), re.M)[1]
+    if settings.get('version') != expected:
+        raise RuntimeError(f'The site serves version {settings.get("version")}, expected {expected}.')
+    print(f'Hosted gateway ready: {url} (version {expected})')
 
 
 def upload(subscription, group, site, archive):

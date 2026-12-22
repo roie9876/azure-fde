@@ -14,6 +14,11 @@ param preserveSiteMonitoring bool = false
 param dailyTurns int = 10
 param unlimitedDailyTurns bool = false
 
+@description('Full design reviews allowed per UTC day. These cost far more than a normal answer.')
+@minValue(0)
+@maxValue(100)
+param dailyDesigns int = 5
+
 var telemetry = preserveSiteMonitoring ? [
   { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: '@Microsoft.KeyVault(VaultName=${vaultName};SecretName=web-monitor)' }
   { name: 'APPINSIGHTS_INSTRUMENTATIONKEY', value: '@Microsoft.KeyVault(VaultName=${vaultName};SecretName=web-instrumentation)' }
@@ -58,6 +63,7 @@ resource appService 'Microsoft.Web/sites@2026-08-01' = {
         { name: 'FDE_AUTH_MODE', value: 'public' }
         { name: 'FDE_PUBLIC_DAILY_TURNS', value: string(dailyTurns) }
         { name: 'FDE_PUBLIC_UNLIMITED', value: unlimitedDailyTurns ? '1' : '0' }
+        { name: 'FDE_PUBLIC_DAILY_DESIGNS', value: string(dailyDesigns) }
         { name: 'FDE_HOSTED_ENDPOINT', value: hostedEndpoint }
         { name: 'FDE_JOB_ACCOUNT', value: jobAccount }
         { name: 'FDE_PILOT_ATTACHMENTS', value: '1' }

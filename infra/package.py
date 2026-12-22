@@ -10,8 +10,8 @@ from packaging.requirements import Requirement
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = '''architecture browser constraints feasibility grounding learn model policy references
-runtime topics workspace'''.split()
-RESEARCH = '''agent app_service editor_design editor_memory fde_public focused local_skills
+runtime topics version workspace'''.split()
+RESEARCH = '''agent app_service design editor_design editor_memory fde_public focused local_skills
 reader solo solo_flexible solo_web topology'''.split()
 PYTHON = {'agent-framework-core', 'agent-framework-openai', 'aiohttp', 'azure-identity', 'azure-storage-blob',
           'fastapi', 'httpx', 'httpx-sse', 'jsonschema', 'lxml', 'mcp', 'openai', 'pydantic', 'python-dotenv',

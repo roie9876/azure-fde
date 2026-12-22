@@ -166,16 +166,18 @@ class Document:
 
 
 class Reader:
-    def __init__(self, session, client, question='', *, focused=False):
+    def __init__(self, session, client, question='', *, focused=False, search_limit=SEARCH_LIMIT,
+                 document_limit=DOCUMENT_LIMIT):
         self.session = session
         self.client = client
         self.focused = focused
+        self.document_limit = document_limit
         self.query_results = {}
         self.query_locks = defaultdict(asyncio.Lock)
         self.context = {word for word in terms(question) if len(word) >= 3 and not word.isdecimal()} - {
             'all', 'any', 'are', 'can', 'from', 'how', 'not', 'our', 'should', 'that', 'this', 'what', 'which', 'will'}
-        self.book = references.EvidenceBook({'question': question}, lambda label: None, max_tools=SEARCH_LIMIT,
-                                            max_pages=DOCUMENT_LIMIT, paginated=True)
+        self.book = references.EvidenceBook({'question': question}, lambda label: None, max_tools=search_limit,
+                            max_pages=document_limit, paginated=True)
         self.book.product_hint = ' '.join(topics.services(question, {
             product.casefold(): product for product in topics.COLLECTIONS
         }))
@@ -250,6 +252,20 @@ class Reader:
                                               lookup=self.cached_matches if self.focused else None)
         return self.register((url, title) for url, (title, _) in pages.items())
 
+    def unopened_guides(self, topics):
+        if len(self.opened) >= self.document_limit:
+            return {}
+        wanted = set().union(*(terms(topic) for topic in topics))
+        scores = {}
+        for key, page in self.documents.items():
+            if key in self.opened:
+                continue
+            words = terms(page.title + ' ' + urlsplit(page.url).path.rsplit('/', 1)[-1])
+            if overlap := wanted & words:
+                scores[key] = (len(overlap), -len(words))
+        ranked = sorted(scores, key=scores.get, reverse=True)
+        return {key: self.documents[key].title for key in ranked[:RESULTS_PER_SEARCH]}
+
     def related_limits(self, recent):
         """Match a delivered prerequisite against a different, already opened guide in either order."""
         self.check()
@@ -318,7 +334,7 @@ class Reader:
         async with document.lock:
             self.check()
             if not document.rows:
-                if len(self.opened) >= DOCUMENT_LIMIT:
+                if len(self.opened) >= self.document_limit:
                     return dict(notice='Document limit reached. Revisit an open source or state the gap.')
                 self.opened.add(source)
                 text, _ = await learn.fetch_markdown(self.session, document.url, self.client)

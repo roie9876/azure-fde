@@ -15,9 +15,10 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from fde.browser import browser_app
 from fde.runtime import ROOT
+from fde.version import BUILD
 from pilot.jobs import Conflict, Full, Jobs, Workers
 from pilot.runner import JOB_SECONDS, TRACE_NOTICE, prepare, rehearsal
-from research import agent, app_service, fde_public, reader, solo_web, topology
+from research import agent, app_service, fde_public, solo_web, topology
 
 
 JOBS = '/api/solo/jobs'
@@ -117,6 +118,26 @@ class WebGateway:
         return response.raise_for_status().json()
 
 
+def capped_designs(run, site):
+    """Hosted turns get full design only while the public daily allowance lasts."""
+
+    async def research(ticket, checkpoint, publish):
+        if not await asyncio.to_thread(site.design_available):
+            ticket = dict(ticket, design=False)
+
+        async def count(event):
+            if event.get('type') == 'progress' and event.get('step') == 'design':
+                await asyncio.to_thread(site.reserve_design)
+            await publish(event)
+
+        try:
+            return await run(ticket, checkpoint, count)
+        except HTTPException as error:
+            return dict(type='error', code='design_limit', message=error.detail)
+
+    return research
+
+
 def create_app(service=None):
     if os.getenv('FOUNDRY_AGENT_ID') or os.getenv('CONTAINER_APP_NAME'):
         raise RuntimeError('The browser gateway must run separately from the agent.')
@@ -129,7 +150,8 @@ def create_app(service=None):
 
         credential = ManagedIdentityCredential(client_id=os.environ['FDE_IDENTITY_CLIENT_ID'])
         jobs = BlobJobs(os.environ['FDE_JOB_ACCOUNT'], credential, reserve=site.reserve)
-        service = Pilot(jobs, RemoteResearch(os.environ['FDE_HOSTED_ENDPOINT'], credential), parallel=1)
+        remote = RemoteResearch(os.environ['FDE_HOSTED_ENDPOINT'], credential)
+        service = Pilot(jobs, capped_designs(remote, site), parallel=1)
     elif service is None and os.getenv('FDE_PILOT_GATEWAY'):
         service = WebGateway(os.environ['FDE_PILOT_GATEWAY'])
     elif service is None:
@@ -174,9 +196,10 @@ def create_app(service=None):
     async def config():
         require_access()
         settings = dict(model='Offline pilot' if service.offline else 'Foundry Hosted Agent', standalone=True,
-                        default_mode='focused', modes=['focused'], max_calls=agent.MAX_CALLS,
-                public_daily_turns=site.daily_turns if site else None, diagram_icons=topology.ICONS, jobs=JOBS, offline=service.offline,
-                        research=dict(max_calls=agent.MAX_CALLS, max_tools=agent.MAX_TOOLS, max_web=0))
+                        default_mode='focused', modes=['focused'], max_calls=agent.LARGE_DESIGN_BUDGET.calls,
+                        public_daily_turns=site.daily_turns if site else None, diagram_icons=topology.ICONS,
+                        public_daily_designs=site.daily_designs if site else None, version=BUILD,
+                        jobs=JOBS, offline=service.offline, research=agent.limits())
         if os.getenv('FDE_PILOT_ATTACHMENTS') == '1':
             settings['attachment_max_bytes'] = solo_web.ATTACHMENT_BYTES
             settings['attachment_max_files'] = solo_web.ATTACHMENT_MAX_FILES
@@ -192,8 +215,7 @@ def create_app(service=None):
         if site:
             return await agent.capabilities(False, focused=True)
         server, tools = await agent.tools_for(fde_public.editor_book(''), focused=True, skill_edits={})
-        return dict(server=server.name, learn=[], ready=False, max_web=0, max_calls=agent.MAX_CALLS,
-                    max_tools=agent.MAX_TOOLS, max_pages=reader.DOCUMENT_LIMIT, max_lookups=reader.SEARCH_LIMIT,
+        return dict(server=server.name, learn=[], ready=False, **agent.limits(),
                     tools={name: dict(description=spec['description'], inputs=list(spec['parameters']['properties']))
                            for name, spec in tools.items()})
 

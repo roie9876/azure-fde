@@ -1,11 +1,13 @@
 """A bounded view of prior Learn results. The reader retains the original passages."""
 
 import json
+import re
 from collections import Counter
 from typing import Annotated
 
 from pydantic import Field, TypeAdapter
 
+from fde.runtime import SourceError, public_question
 from research import reader, solo, solo_flexible
 from research.fde_public import inline_text
 
@@ -31,7 +33,22 @@ if a feature was dropped, use a relevant linked guide or a different publisher t
 Continue only for a fact that could change the answer. repeat_only lists reads with no new passages. Reuse
 their evidence; switch to the missing rule's owner or finish with a condition instead of paging blindly.
 Older Learn results can be compacted. Optional keep on an already needed call retains important passage IDs.
-Never call a tool just to keep evidence. Only exact passages delivered this turn support citations."""
+Never call a tool just to keep evidence. Only exact passages delivered this turn support citations.
+
+For a reference architecture, write a practical design note. Start with the decision and assumptions. Use
+a compact configuration table with the settings and restrictions together, a flow table for the requested
+paths, then a short validation paragraph. Adapt this to the task. Group identical paths. Do not repeat table
+rows in prose, add a deployment runbook, or explore alternatives unless asked. Each workload is an endpoint;
+don't add internal tiers or unrelated components. Label example values and reuse them consistently.
+
+Before answering an architecture question, check completeness within this turn. Can the reader tell what
+to deploy and why, which settings on each side make it work, and which prerequisites or exclusions could
+break it? Trace the requested paths end to end, including replies, authentication and authorization where
+relevant. Distinguish configured relationships from traffic and policy from actual reachability. Close with
+practical success and failure checks and their expected outcomes, not a generic checklist.
+Carry decisive restrictions from the retrieved passages into the answer with inline citations. Look up
+only material gaps while tools are available. Qualify anything still unverified. Missing site-specific
+values alone are not blockers for an example. Do not print the checklist or start a review just to do it."""
 
 
 class PriorTurn(solo.PriorTurn):
@@ -41,9 +58,31 @@ class PriorTurn(solo.PriorTurn):
 PublicContext = Annotated[list[PriorTurn], Field(max_length=4)]
 
 
+def recall_text(text):
+    """Keep parameter notation from tripping the identifier guard on a subsequent turn."""
+    text = re.sub(r'(?<=[(,`])@([A-Za-z_][A-Za-z_0-9]{0,127})(?=[),`;\s]|$)', r'\1', text)
+    public_question(text)
+    return text
+
+
 def follow_up(question, result):
-    answers = solo_flexible.public_chunks(result.get('text', ''), limit=RECALL_CHUNKS)
-    return [PriorTurn(question=question, answers=answers)]
+    try:
+        if result.get('design') and result.get('prior_answers'):
+            answers = [dict(row, answer=recall_text(row['answer'])) for row in result['prior_answers']]
+        else:
+            answers = solo_flexible.public_chunks(recall_text(result.get('text', '')), limit=RECALL_CHUNKS)
+        return [PriorTurn(question=question, answers=answers)]
+    except SourceError:
+        raise solo.ResponseFailure('output_rejected') from None
+
+
+def design_context(context):
+    turns = TypeAdapter(PublicContext).validate_python(context, strict=True)
+    for turn in reversed(turns):
+        if turn.answers and all(re.match(r'^R[1-9]\d* ', row.answer) for row in turn.answers):
+            rows = [row.model_dump() for row in turn.answers]
+            return [dict(role='user', content=inline_text({'previous_summary_not_evidence': rows}))]
+    return []
 
 
 def recall(question, context):

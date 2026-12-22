@@ -35,6 +35,9 @@ class PublicSite:
                             else int(os.environ['FDE_PUBLIC_DAILY_TURNS']))
         if self.daily_turns is not None and not 1 <= self.daily_turns <= 100:
             raise ValueError('Set a public limit of 1 to 100 turns per UTC day.')
+        self.daily_designs = int(os.getenv('FDE_PUBLIC_DAILY_DESIGNS', '5'))
+        if not 0 <= self.daily_designs <= 100:
+            raise ValueError('Set a public limit of 0 to 100 full designs per UTC day.')
 
     @contextmanager
     def request_scope(self):
@@ -45,20 +48,34 @@ class PublicSite:
             _browser.reset(marker)
 
     def reserve(self):
-        if self.daily_turns is None:
-            return
-        day = USAGE / datetime.now(timezone.utc).date().isoformat()
+        if self.daily_turns is not None and not self._claim(self.daily_turns, ''):
+            raise HTTPException(429, 'The shared daily question limit is reached. Try again after 00:00 UTC.')
+
+    def design_available(self):
+        return any(not (self._today() / f'design-{slot}').exists() for slot in range(self.daily_designs))
+
+    def reserve_design(self):
+        # A full design costs many normal turns, so it stays capped even when turns are unlimited.
+        if not self._claim(self.daily_designs, 'design-'):
+            raise HTTPException(429, 'The shared daily limit for full design reviews is reached. Ask a focused '
+                                     'question, or try again after 00:00 UTC.')
+
+    def _today(self):
+        return USAGE / datetime.now(timezone.utc).date().isoformat()
+
+    def _claim(self, limit, prefix):
+        day = self._today()
         try:
             day.mkdir(parents=True, exist_ok=True)
-            for slot in range(self.daily_turns):
+            for slot in range(limit):
                 try:
-                    (day / str(slot)).touch(exist_ok=False)
-                    return
+                    (day / f'{prefix}{slot}').touch(exist_ok=False)
+                    return True
                 except FileExistsError:
                     continue
         except OSError:
             raise HTTPException(503, 'The public usage limit is unavailable. Try later.') from None
-        raise HTTPException(429, 'The shared daily question limit is reached. Try again after 00:00 UTC.')
+        return False
 
 
 def create_app():

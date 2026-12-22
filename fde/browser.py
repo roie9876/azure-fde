@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .runtime import ROOT, SourceError
+from .version import BUILD
 
 
 AZURE_ICONS = {
@@ -96,7 +97,7 @@ def browser_app(lifespan, *, app_service=None, dependencies=None, auth_host=None
 
     @app.get("/healthz")
     def health():
-        return {"ready": True}
+        return {"ready": True, "version": BUILD}
 
     @app.get("/icons.svg")
     def icons():

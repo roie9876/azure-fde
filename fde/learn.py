@@ -53,6 +53,13 @@ PRODUCTS = {
     "azure postgresql": "Azure PostgreSQL", "azure database for postgresql": "Azure PostgreSQL",
     "ampls": "Azure Monitor Private Link Scope AMPLS", "azure monitor private link scope": "Azure Monitor Private Link Scope AMPLS",
     "azure monitor private link scopes": "Azure Monitor Private Link Scope AMPLS",
+    "entra domain services": "Microsoft Entra Domain Services", "aadds": "Microsoft Entra Domain Services",
+    "active directory domain services": "Active Directory Domain Services", "ad ds": "Active Directory Domain Services",
+    "active directory federation services": "Active Directory Federation Services", "ad fs": "Active Directory Federation Services",
+    "adfs": "Active Directory Federation Services", "adds": "Active Directory Domain Services",
+    "azure virtual desktop": "Azure Virtual Desktop", "avd": "Azure Virtual Desktop",
+    "azure landing zones": "Azure landing zones", "azure landing zone": "Azure landing zones",
+    "cloud adoption framework": "Cloud Adoption Framework", "well architected framework": "Well-Architected Framework",
     "entra": "Microsoft Entra ID", "azure sql": "Azure SQL", "cosmos db": "Azure Cosmos DB",
     "blob storage": "Azure Blob Storage", "block blobs": "Azure Blob Storage", "block blob": "Azure Blob Storage",
     "azure storage": "Azure Storage", "azure monitor": "Azure Monitor",
@@ -70,6 +77,13 @@ FEATURES = {
     "entity graph": "entity graph", "topic graph": "topic graph", "knowledge graph": "knowledge graph",
     "knowledge base": "knowledge base", "knowledge source": "knowledge source", "content understanding": "Content Understanding",
     "workload identity": "workload identity", "workload id": "workload identity", "oidc": "OIDC issuer",
+    "forest trust": "forest trusts", "forest trusts": "forest trusts", "resource forest": "resource forest",
+    "windows server": "Windows Server", "self managed": "self-managed",
+    "kerberos": "Kerberos", "ntlm": "NTLM", "saml": "SAML", "ldap": "LDAP", "claims": "claims",
+    "external identity": "external identities", "external identities": "external identities", "sso": "SSO",
+    "remote gateways": "remote gateways", "remote gateway": "remote gateways", "forced tunneling": "forced tunneling",
+    "support matrix": "support matrix", "vaulted": "vaulted", "limitations": "limitations",
+    "domain controllers": "domain controllers", "federation": "federation", "migration": "migration",
     "managed identity": "managed identity", "private endpoint": "private endpoint", "private link": "Private Link",
     "private resolver": "DNS Private Resolver", "private dns zone": "private DNS zones",
     "private dns zones": "private DNS zones", "shared dns": "shared DNS",
@@ -128,7 +142,8 @@ EXPANSIONS = {"failover": "planned unplanned failover", "RA-GZRS": "RA-GZRS redu
 def public_query(question: str, products=None) -> str:
     """Only emit approved terms or Microsoft catalog labels, never free text or model URLs."""
     words = " " + " ".join(re.findall(r"[a-z0-9]+", question.lower())) + " "
-    product = next((name for key, name in PRODUCTS.items() if f" {key} " in words), "")
+    product = next((name for key, name in PRODUCTS.items() if f" {key} " in words
+                    and (key != 'adds' or re.search(r'\bADDS\b', question))), "")
     discovered = services(question, products)
     if discovered and (product in {"", "Azure", "Microsoft Learn"} or discovered[0].startswith(product + " ")):
         product = discovered[0]
@@ -183,6 +198,8 @@ def product_name(query: str, products=None) -> str:
 def search_queries(query: str, products=None) -> tuple[str, ...]:
     """Keep the combined public query and give independent concerns a place in the results."""
     product = product_name(query, products)
+    if product in ('Active Directory Domain Services', 'Active Directory Federation Services'):
+        return (query, 'Windows Server ' + query)
     if not product or query == product:
         return (query,)
     provider = next((name for name in ("AWS", "Google Cloud", "Oracle Cloud Infrastructure")

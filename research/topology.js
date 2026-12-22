@@ -2,6 +2,7 @@ import '/fde-layout.js';
 
 const engine=new window.ELK();
 const metrics=document.createElement('canvas').getContext('2d');
+const readableScale=0.9;
 
 function lines(text,width,size=14) {
   metrics.font=`600 ${size}px "Segoe UI",Arial,sans-serif`;
@@ -55,7 +56,7 @@ export async function layout(topology,vertical=false) {
     const rows=lines(edge.label,vertical?120:108,14);
     const label={text:edge.label,width:widest(rows)+12,height:rows.length*18+6};
     root.edges.push({id:'e'+root.edges.length,sources:[nodes.get(edge.source).id],targets:[nodes.get(edge.target).id],
-      kind:edge.kind,bidirectional:edge.bidirectional,labels:[label],rows});
+      kind:edge.kind,bidirectional:edge.bidirectional,labels:edge.kind==='contains'?[]:[label],rows});
   }
   const graph=await engine.layout(root);
   const positions=new Map();
@@ -71,7 +72,8 @@ export async function layout(topology,vertical=false) {
   return graph;
 }
 
-const flows={traffic:['Traffic','--cp-action'],data:['Data','--cp-data'],control:['Control','--cp-control'],blocked:['Blocked','--cp-danger']};
+const flows={traffic:['Traffic','--cp-action'],data:['Data','--cp-data'],control:['Control','--cp-control'],
+  blocked:['Blocked','--cp-danger'],contains:['Contains','--cp-text-muted']};
 const namespace='http://www.w3.org/2000/svg';
 
 function shape(parent,tag,attributes={},text) {
@@ -131,7 +133,8 @@ function paint(graph,title,assets) {
   }
   for(const edge of graph.edges) {
     const origin=graph.positions.get(edge.container)||graph;
-    const box=edge.labels[0];
+    const box=edge.labels?.[0];
+    if(!box)continue;
     const group=shape(picture,'g',{transform:`translate(${origin.left+box.x},${origin.top+box.y})`,class:'flow-label'});
     shape(group,'rect',{width:box.width,height:box.height,rx:4,fill:'var(--cp-surface)'});
     label(group,edge.rows,box.width/2,box.height/2,14,'var(--cp-text)','middle');
@@ -158,17 +161,22 @@ function control(parent,icon,name,title,action) {
   return button;
 }
 
-function drawio(graph,title,assets) {
+function drawio(views,assets) {
   const xml=document.implementation.createDocument(null,'mxfile');
+  const file=xml.documentElement;
+  file.setAttribute('host','app.diagrams.net'); file.setAttribute('compressed','false');
+  views.forEach(({graph,title},index)=>drawPage(xml,graph,title,assets,index));
+  return new XMLSerializer().serializeToString(xml);
+}
+
+function drawPage(xml,graph,title,assets,index) {
   function element(parent,name,attrs) {
     const part=xml.createElement(name);
     for(const [key,value] of Object.entries(attrs))part.setAttribute(key,String(value));
     parent.append(part);
     return part;
   }
-  const file=xml.documentElement;
-  file.setAttribute('host','app.diagrams.net'); file.setAttribute('compressed','false');
-  const diagram=element(file,'diagram',{name:title,id:'architecture'});
+  const diagram=element(xml.documentElement,'diagram',{name:title,id:index?`architecture-${index}`:'architecture'});
   const model=element(diagram,'mxGraphModel',{dx:1422,dy:762,grid:1,gridSize:10,guides:1,tooltips:1,connect:1,arrows:1,
     fold:1,page:1,pageScale:1,pageWidth:Math.ceil(graph.width),pageHeight:Math.ceil(graph.height),math:0,shadow:0});
   const root=element(model,'root',{});
@@ -190,7 +198,7 @@ function drawio(graph,title,assets) {
     const cell=element(root,'mxCell',{id:item.id,parent:item.parentId==='root'?'1':item.parentId,vertex:1,value:item.label,style});
     element(cell,'mxGeometry',{as:'geometry',x:item.x,y:item.y,width:item.width,height:item.height});
   }
-  const colors={traffic:'#0078D4',data:'#00897B',control:'#F57C00',blocked:'#C62828'};
+  const colors={traffic:'#0078D4',data:'#00897B',control:'#F57C00',blocked:'#C62828',contains:'#52616B'};
   for(const edge of graph.edges) {
     const points=connector(edge,graph);
     const start=graph.positions.get(edge.sources[0]), end=graph.positions.get(edge.targets[0]);
@@ -198,23 +206,30 @@ function drawio(graph,title,assets) {
     const style='html=0;rounded=1;noEdgeStyle=1;strokeWidth=2;endArrow=block;labelBackgroundColor=#FFFFFF;'+
       `strokeColor=${colors[edge.kind]||colors.traffic};startArrow=${edge.bidirectional?'block':'none'};`+
       (['control','blocked'].includes(edge.kind)?'dashed=1;':'')+port('exit',points[0],start)+port('entry',points.at(-1),end);
-    const cell=element(root,'mxCell',{id:edge.id,edge:1,parent:1,source:start.id,target:end.id,value:edge.labels[0].text,style});
+    const cell=element(root,'mxCell',{id:edge.id,edge:1,parent:1,source:start.id,target:end.id,value:edge.labels?.[0]?.text??'',style});
     const geometry=element(cell,'mxGeometry',{relative:1,as:'geometry'});
     const bends=element(geometry,'Array',{as:'points'});
     for(const point of points.slice(1,-1))element(bends,'mxPoint',point);
   }
-  return new XMLSerializer().serializeToString(xml);
 }
 
-export async function render(figure,topology,icon,assets,download) {
-  const graph=await layout(topology,figure.clientWidth<640);
+export async function render(figure,topology,icon,assets,download,pages) {
+  const width=figure.clientWidth;
+  const vertical=width<640;
+  let graph=await layout(topology,vertical);
+  if(!vertical&&graph.width*readableScale>width) {
+    const alternate=await layout(topology,true);
+    if(alternate.width<graph.width)graph=alternate;
+  }
   const picture=paint(graph,topology.title,assets);
   const bar=document.createElement('figcaption'); bar.className='row wrap';
   const title=document.createElement('strong'); title.className='grow'; title.textContent=topology.title;
   bar.append(icon('topology'),title);
   const controls=document.createElement('div'); controls.className='row chart-controls'; bar.append(controls);
   const scene=document.createElement('div'); scene.className='chart-scene'; scene.tabIndex=0;
-  scene.setAttribute('aria-label','Architecture diagram'); scene.append(picture);
+  scene.style.setProperty('--graph-width',`${Math.ceil(graph.width)}px`);
+  scene.style.setProperty('--graph-min',`${Math.ceil(graph.width*readableScale)}px`);
+  scene.setAttribute('aria-label',topology.title); scene.append(picture);
   const legend=document.createElement('div'); legend.className='chart-key row wrap';
   for(const kind of new Set(graph.edges.map(edge=>edge.kind||'traffic'))) {
     const entry=document.createElement('span'); entry.textContent=flows[kind][0];
@@ -242,12 +257,21 @@ export async function render(figure,topology,icon,assets,download) {
     picture.style.height=`${Math.round(graph.height*scale)}px`;
     smaller.disabled=scale<=0.08; larger.disabled=scale>=3;
   }
-  const fit=()=>zoom(Math.min(1,scene.clientWidth/graph.width,parseFloat(getComputedStyle(scene).maxHeight)/graph.height));
+  function fit(minimum=readableScale) {
+    const height=parseFloat(getComputedStyle(scene).maxHeight)||graph.height;
+    zoom(Math.max(minimum,Math.min(1,scene.clientWidth/graph.width,height/graph.height)));
+    scene.scrollTo(0,0);
+  }
   const smaller=control(controls,icon,'zoom-out','Zoom out',()=>zoom(scale/1.25));
   const larger=control(controls,icon,'zoom-in','Zoom in',()=>zoom(scale*1.25));
-  control(controls,icon,'fit','Fit diagram',fit);
-  const exportFile=control(controls,icon,'download','Download editable Draw.io diagram',()=>{
-    download('fde-architecture.drawio','application/xml',drawio(graph,topology.title,assets));
+  control(controls,icon,'fit','Fit diagram',()=>fit(0));
+  const exportFile=control(controls,icon,'download','Download editable Draw.io diagram',async ()=>{
+    const views=pages?await pages():[{graph,title:topology.title}];
+    if(views.some(page=>!page.graph)) {
+      exportFile.textContent='View unavailable';
+      return;
+    }
+    download('fde-architecture.drawio','application/xml',drawio(views,assets));
   });
   exportFile.classList.remove('icon'); exportFile.append('Draw.io');
   const expand=control(controls,icon,'expand','Expand diagram',()=>{

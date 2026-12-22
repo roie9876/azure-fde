@@ -28,9 +28,10 @@ Follow up on the first design with *What changes if a central networking team ma
 
 ## How it works
 
-- **Check the evidence.** Open a citation to compare the answer with the original passage. Inspect the public searches and tool activity for that turn.
+- **Ask normally.** The topic check also chooses depth. Stable explanations can skip research. A reference topology normally gets a practical example, explicit assumptions, configuration, restrictions, cited paths and validation checks without a fixed word target. Reconciling specifications or planning a deployment across domains adds a requirements matrix, dependency checks and up to three review passes by the same model in separate requests. Changing a premise can reopen other decisions. A review is not implementation approval.
+- **Check the evidence.** Standard answers count distinct cited documents, not individual passages. No independent review is normal on this route. Open a citation to compare the answer with the original passage. Inspect public searches and tool activity for that turn.
 - **Adapt the review.** Edit the [13 built-in skills](fde/research_skills.json) in **Skills & MCP**. On Azure, your edits stay in your browser and travel with your questions, without changing anyone else's settings.
-- **Share the result.** Download an offline HTML answer with its references and diagram, or edit the network diagram in diagrams.net.
+- **Share the result.** Standard answers can include up to four architecture views. Full design reviews can include up to six, such as management groups, network topology, traffic flows and recovery, drawn from the reviewed decisions and redrawn once if they fail validation. Large diagrams scroll within the view, including offline. Copied reports include view titles and connections. Download the offline HTML for rendered views and references, or one editable Draw.io document with a page per view.
 
 [![FDE agent with all 13 skills, the FDE and Microsoft Learn MCP tools, and four public knowledge sources](docs/fde-map.png)](docs/fde-map.png)
 
@@ -57,7 +58,7 @@ flowchart LR
 
 The [hosted worker](hosted/worker.py) runs the [research engine](research/agent.py). Skills guide the investigation. They are not evidence. The [web gateway](pilot/app.py) returns HTTP 202 and keeps the work independent of the browser connection. After acceptance, refreshing the same tab reattaches without starting a second question. Closing the tab can lose the access key.
 
-One web worker runs one research job at a time, with up to ten outstanding jobs. Each execution has a ten-minute budget; individual services can time out sooner. If an interruption leaves a saved evidence checkpoint, **Resume** can request a new scope check and synthesis once. A new attempt can incur charges. There is no automatic replay of partially generated answers or native AgentServer crash recovery.
+One web worker runs one research job at a time, with up to ten outstanding jobs. Ordinary jobs have a ten-minute limit; an integrated design can use up to 25 minutes from the same start. Individual services can time out sooner. FDE reserves a final answer before attempting further corrections. A design may still be incomplete. Its report distinguishes the reason review stopped from total token usage and lists open requirements. If a job pauses with a saved evidence checkpoint, **Resume** can request a new scope check and rebuild from those passages once. This can incur charges. No partially generated response is replayed.
 
 | Tool connection | What it does |
 | --- | --- |
@@ -68,15 +69,28 @@ MCP stands for Model Context Protocol. The public agent uses public information,
 
 </details>
 
+## Versions
+
+The page header, copied reports, downloaded HTML and `/healthz` show the release, such as `v1.1.0`. A run from a Git checkout also shows the commit (`v1.1.0 local 1a2b3c4`), plus `modified` when files differ from it, so local and published runs are easy to tell apart. The number is `VERSION` in [fde/version.py](fde/version.py).
+
+**1.1.0**
+
+- Questions choose their own depth: a short answer, standard research, or a full design review with a requirements register and up to three review passes.
+- Designs can take up to 25 minutes and draw up to six diagram views, including management group and subscription layouts.
+- PDF answers report how many pages, tables and table rows reached the model.
+- Full design reviews on a public site are limited to 5 per UTC day by default.
+
 ## Attachments and references
 
 Use the paperclip to select up to **five public or synthetic PDFs, PNGs or JPEGs per question, 10 MiB combined**. Select several together or reopen the picker to add more, then confirm the selection. Name the Azure topic in the question and refer to files by their displayed position. Never upload secrets, private screenshots or customer data. Original file names are not sent. Reattach files for follow-ups that need the originals.
 
 **Hosted PDF processing.** After the topic check, the agent sends each PDF's bytes to the built-in [Azure Content Understanding](https://learn.microsoft.com/azure/ai-services/content-understanding/overview) `prebuilt-layout` analyzer on the Foundry account (GA `2025-11-01`). No custom analyzer, training set, extra model or storage URL is required. The service can retain [inputs and results for up to 24 hours](https://learn.microsoft.com/azure/foundry/responsible-ai/content-understanding/data-privacy). The app accepts at most 500 PDF pages per turn. Encrypted PDFs, protected portfolios, embedded files and protection cover pages are unsupported. Supply an authorized, unprotected public or fictional export; a protection notice is not the underlying document.
 
-The [layout reader](pilot/documents.py) keeps section headings, nearby text, captions, footnotes, page and row numbers, header levels, merged cells and column positions together when supplied by the analyzer. In the final, tool-disabled call the model receives these records instead of raw PDFs, plus any images in upload order. File contents do not go into public search queries. The direct local model mode remains separate and does not use Content Understanding.
+The [layout reader](pilot/documents.py) keeps section headings, nearby text, captions, footnotes, page and row numbers, header levels, merged cells and column positions together when supplied by the analyzer. The model receives these records instead of raw PDFs, plus any images in upload order. Only tool-disabled calls can see attachments: a direct lookup, a standard final answer, or design intake and first review. Design research uses approved public product terms reconstructed from the intake, not raw file content. The direct local model path does not use Content Understanding.
 
-For large reports, ask about a specific table, workload, region or reporting period. The worker divides a 96 KiB final context budget across PDFs and ranks whole row groups and text blocks against the question. A partial-coverage warning means not all details were sent or an analyzer warning was returned. Do not rely on totals from a partial report. Check the page, units and merged headers against the original. OCR and table detection can make mistakes.
+**Check what was read.** For each PDF, the answer, copied report and HTML show pages, tables, and how many table rows reached the model, with `partial` when not everything was sent. The receipt counts what was extracted, not whether each value is correct, so compare a few totals with the source. In Foundry traces, `execute_tool prebuilt-layout` records the same page and table counts.
+
+For large reports, ask about a specific table, workload, region or reporting period. The worker divides a 96 KiB layout budget across PDFs and ranks whole row groups and text blocks against the question. A partial-coverage warning means not all details were sent or an analyzer warning was returned. Do not rely on totals from a partial report. Check the page, units and merged headers against the original. OCR and table detection can make mistakes.
 
 Paste up to three public HTTPS Microsoft Learn links directly into a question. FDE reads those articles and can cite their passages. Links to other sites are not supported.
 
@@ -135,7 +149,8 @@ The deployment creates a Foundry account, project, model, [Hosted Agent](hosted/
 - Choose `gpt-5.4-mini` (default) or `gpt-6.3-astra`. The default allocation is 50 Global Standard capacity units. Your region must support both the selected model and Linux B1 hosting.
 - Use `--model`, `--capacity` and `--daily-turns` on both the preview and apply commands to change defaults. The new site allows 10 shared attempts per UTC day unless you select another value (1-100).
 - Register `Microsoft.CognitiveServices`, `Microsoft.ManagedIdentity`, `Microsoft.Web`, `Microsoft.Storage`, `Microsoft.KeyVault`, `Microsoft.Insights` and `Microsoft.OperationalInsights` if necessary.
-- App Service charges while the plan exists. Hosted compute, inference, Content Understanding pages, telemetry, vault operations and storage can also incur charges. Resuming with PDFs can repeat layout analysis. A turn can make up to 12 model requests plus bounded retries of explicit rate limits. Rejections and failed attempts can count toward the shared allowance. This is not a spending cap.
+- App Service charges while the plan exists. Hosted compute, inference, Content Understanding pages, telemetry, vault operations and storage can also incur charges. Resuming with PDFs can repeat layout analysis. A standard turn allows 12 model requests, 32 tools and 24,576 output tokens. Designs allow 48 requests including review and 144 tools, increasing to 96 and 288 above 18 requirements. Both design sizes allow 196,608 output tokens. Input tokens are metered separately. Explicit throttling retries and resume can add requests. Rejections and failed attempts can count toward the shared allowance. This is not a spending cap.
+- Full design reviews are limited to 5 per UTC day, separately from the question allowance. After that the agent gives a standard answer and says so. Change `dailyDesigns` (0-100) in [app-service.bicep](infra/modules/app-service.bicep) and release again.
 - For cleanup, review the resources in the dedicated group before removing it. Vault names remain reserved during soft-delete retention; do not delete a shared project or resource group.
 
 </details>
@@ -157,7 +172,7 @@ python -B infra/package.py --agent
 python infra/package.py --check infra/fde.zip
 ```
 
-The checks do not call a model. To run live, sign in with Azure CLI using an identity that can use your Foundry model. Set `FDE_ACCOUNT` (account subdomain), `FDE_DEPLOYMENT` (exact deployment name) and `FDE_SUBSCRIPTION` in the environment. Run `FDE_RUN_LIVE=1 OTEL_SDK_DISABLED=true python main.py` and open [localhost](http://127.0.0.1:8092/). Local requests are metered separately from the public site's allowance.
+The checks do not call a model. To run live, sign in with Azure CLI using an identity that can use your Foundry model. Set `FDE_ACCOUNT` (account subdomain), `FDE_DEPLOYMENT` (exact deployment name) and `FDE_SUBSCRIPTION` in the environment. Run `FDE_RUN_LIVE=1 OTEL_SDK_DISABLED=true python main.py` and open [localhost](http://127.0.0.1:8092/). Local requests are metered separately from the public site's allowance. The direct local browser enables Web IQ automatically for Learn discovery, with up to two separately metered model calls. Reconstructed public product queries may leave the Azure compliance boundary. No original question, history or upload is sent to Web IQ. The hosted site and gateway keep Web IQ disabled.
 
 To use the deployed agent from localhost instead, set `FDE_PILOT_GATEWAY` to your site's HTTPS origin (without a trailing slash) and run `FDE_PILOT_ATTACHMENTS=1 python main.py`. This uses the site's shared allowance. Only send public or synthetic information to a site you trust.
 
