@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import sys
 from contextlib import contextmanager
 from time import monotonic
@@ -15,7 +16,7 @@ from dotenv import load_dotenv
 from jsonschema import Draft202012Validator
 from mcp import types
 from mcp.shared.memory import create_connected_server_and_client_session
-from openai import OpenAIError
+from openai import APIError, OpenAIError
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
 from fde import policy
@@ -86,6 +87,13 @@ PublicContext = Annotated[list[PriorTurn], Field(max_length=4)]
 
 class OutputLimit(ModelUnavailable):
     pass
+
+
+def at_capacity(error):
+    """A peak-load rejection sent inside an accepted stream, which the SDK reports as a bare APIError."""
+    return type(error) is APIError and (error.type == 'too_many_requests' or error.code == 'no_capacity' or
+                                        bool(re.search(r'(?i)high demand|peak load|temporarily unable to process',
+                                                       error.message)))
 
 
 class ResponseFailure(ModelUnavailable):

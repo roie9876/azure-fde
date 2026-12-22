@@ -522,7 +522,9 @@ const failures = {model_read_timeout:'Model response read timeout',model_timeout
   response_incomplete:'Incomplete model response',response_failed:'Failed model response',content_filter:'Response filtered',
   refusal:'Request declined',no_final_answer:'No final answer',unexpected_output:'Unexpected response item',
   unexpected_tool:'Unrecognized or out-of-bounds operation',
-  access_disabled:'FDE access disabled',run_failed:'FDE could not finish',design_limit:'Daily full design limit reached'};
+  access_disabled:'FDE access disabled',run_failed:'FDE could not finish',design_limit:'Daily full design limit reached',
+  model_capacity:'Model at peak load',model_response_error:'Model response failed',
+  hosted_http_error:'Foundry request failed',interrupted:'Research interrupted'};
 const versionLabel=value=>value?'v'+value.replace('+',' local ').replace('.modified',' modified'):'';
 const designLimited="Full design reviews reached today's public limit, so this is a focused answer.";
 function documentNotes(result,pdfs) {
@@ -1422,7 +1424,7 @@ async function runTurn(item,previous,data,files,original=null) {
       const button=byId('copy-error');
       button.hidden=false;
       button.onclick=()=>copy(button,['# FDE error report','## Question',item.question,
-        `## ${attempt.status} (partial usage)`,activityText({...item,result:attempt})].join('\n\n'));
+        `## ${attempt.status} (partial usage)`,item.error,activityText({...item,result:attempt})].join('\n\n'));
     }
   } else if(config.offline) {
     show(previous,item.question);
@@ -1600,6 +1602,7 @@ function activityText({model,result,contextTurns,pdfs}) {
           `${row.retained} retained passages, ${row.pinned} pinned`);
       }
       if(row.requested!=null)fields.push(`${row.requested} requested`);
+      if(row.retries)fields.push(`${row.retries} peak-load retries`);
       if(row.interrupted)fields.push('Interrupted');
       lines.push(fields.join(' / '));
     }

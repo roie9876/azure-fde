@@ -5,7 +5,7 @@ import subprocess
 from .runtime import ROOT
 
 
-VERSION = '1.2.0'
+VERSION = '1.2.1'
 
 
 def detect(root=ROOT):

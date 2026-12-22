@@ -73,6 +73,11 @@ MCP stands for Model Context Protocol. The public agent uses public information,
 
 The page header, copied reports, downloaded HTML and `/healthz` show the release, such as `v1.1.0`. A run from a Git checkout also shows the commit (`v1.1.0 local 1a2b3c4`), plus `modified` when files differ from it, so local and published runs are easy to tell apart. The number is `VERSION` in [fde/version.py](fde/version.py).
 
+**1.2.1**
+
+- When the model is at peak load, FDE now waits and retries up to four times instead of failing at once. If it still cannot continue, the error says so, and a hosted job with saved research offers **Resume**.
+- Error reports include the reason.
+
 **1.2.0**
 
 - Diagrams can use 136 Azure icons instead of 45: identity and security (AD DS, Entra Connect, Conditional Access, Sentinel), networking, compute, data, storage, integration, AI, operations, and on-premises or user endpoints.

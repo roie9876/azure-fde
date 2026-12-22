@@ -178,6 +178,9 @@ def failure_details(error):
             return "model_access", "Azure OpenAI denied access. Check your sign-in and model permissions."
         return f"model_http_{error.status_code}", f"Azure OpenAI returned HTTP {error.status_code}."
     if isinstance(error, APIError):
+        if solo.at_capacity(error):
+            return ("model_capacity", "Azure OpenAI is at peak load and kept refusing the request. "
+                    "Try again in a few minutes.")
         return "model_response_error", "The Azure OpenAI client could not complete the model response."
     if isinstance(error, solo.OutputLimit):
         return "output_limit", "The model reached its output limit. No partial answer was released."

@@ -30,6 +30,7 @@ WEB_ACTIONS = 4
 MAX_LEAD_OUTPUT = 24_576
 FINAL_RESERVE = 8192
 SCOPE_TOKENS = 512
+CAPACITY_WAITS = (6, 15, 30, 60)
 DEPTHS = ('quick', 'standard', 'design')
 DESIGN_CRITERIA = """Use design only to reconcile specifications, conflicts or binding constraints across
 independent engineering decisions, or to produce or revise a deployment-specific multi-domain plan.
@@ -391,6 +392,25 @@ class ResearchTools:
 
 async def complete(model, history, tools, final, limit, trace, progress, timing, instructions, *, schema=None,
                    sink=None):
+    for wait in (*CAPACITY_WAITS, None):
+        try:
+            return await stream_once(model, history, tools, final, limit, trace, progress, timing, instructions,
+                                     schema, sink)
+        except APIError as error:
+            if wait is None or not solo.at_capacity(error):
+                raise
+        # Nothing is released before a response completes, so a rejected request can be sent again.
+        timing['retries'] = timing.get('retries', 0) + 1
+        timing.pop('first_event_ms', None)
+        timing.pop('first_text_ms', None)
+        if sink is not None:
+            sink.clear()
+        if progress:
+            progress('throttled', trace.usage.copy())
+        await asyncio.sleep(wait)
+
+
+async def stream_once(model, history, tools, final, limit, trace, progress, timing, instructions, schema, sink):
     options = solo.response_options(model.name, list(tools.values()), choice='none' if final else 'auto')
     if final and not tools:
         options['timeout'] = httpx.Timeout(45, read=policy.PROFILES['research'].seconds)

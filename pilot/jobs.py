@@ -177,7 +177,8 @@ class Workers:
             terminal = dict(type='error', code='turn_timeout', message='Research job deadline reached.')
         except Exception:
             terminal = dict(type='error', code='run_failed', message='Research could not finish.')
-        if terminal.get('code') in ('turn_timeout', 'model_timeout', 'model_read_timeout', 'model_connection'):
+        if terminal.get('code') in ('turn_timeout', 'model_timeout', 'model_read_timeout', 'model_connection',
+                                    'model_capacity'):
             await asyncio.to_thread(self.jobs.interrupt, job, terminal)
         else:
             await publish(terminal)
