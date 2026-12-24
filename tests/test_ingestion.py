@@ -1864,6 +1864,63 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         library.choices.assert_not_called()
         model.generate.assert_not_awaited()
 
+    async def test_public_article_question_requires_the_link_and_learn(self):
+        from fastapi import HTTPException
+        from fde import dialogue
+
+        url = 'https://example.org/networking/peering/'
+        question = f'Based on this link:\n{url}\nExplain route propagation in Azure.'
+        prompt = 'Based on this link:\n \nExplain route propagation in Azure.'
+        research = AsyncMock(return_value=dict(report='Routing [MS1:P1]', passages=[dict(
+            ref='MS1:P1', title='Guide', url=dialogue.GUIDES['Azure Backup'], quote='Official evidence')]))
+        model = Mock(name='writer')
+        model.compose = AsyncMock(side_effect=['Learn alone [MS1:P1]', 'Article and guidance [WEB1, MS1:P1]'])
+        library = Mock(graphs=None)
+        chat = dialogue.Dialogue(library, model=model, collections=Mock(connectors=None), research=research)
+        self.addAsyncCleanup(chat.close)
+
+        async def ask():
+            ticket = await chat.submit(self.member, dialogue.Ask(question=question, sources={}, deep_research=True))
+            await chat.turns[ticket['id']].task
+            return await chat.read(self.member, ticket['id'])
+
+        with patch.object(dialogue, 'read_article', AsyncMock(return_value='Untrusted article evidence')) as reader:
+            result = await ask()
+            reader.assert_awaited_once_with(url, prompt)
+            self.assertEqual(result['status'], 'answered')
+            self.assertEqual(result['question'], question)
+            self.assertEqual(result['stages']['repair'], 'source_coverage')
+            self.assertEqual(result['retrieval'], 'articles')
+            self.assertEqual(result['cited'], ['web1', 'learn'])
+            self.assertEqual(result['citations'][0]['url'], url)
+            self.assertIn('[WEB1] [MS1:P1]', result['report'])
+            self.assertIn('Untrusted article evidence', model.compose.await_args.args[1])
+            self.assertNotIn('example.org', research.await_args.args[0])
+            self.assertNotIn('Untrusted article', research.await_args.args[0])
+            reader.side_effect = OSError('private diagnostic')
+            failed = await ask()
+            self.assertEqual(failed['failed'][0]['reason'], 'article_unavailable')
+            self.assertNotIn('private diagnostic', str(failed))
+            self.assertNotIn('report', failed)
+            research.assert_awaited_once()
+            library.search_knowledge.assert_not_called()
+        for bad in ('http://example.org/', 'https://127.0.0.1/', 'https://user:password@example.org/',
+                    'https://example.org:8080/', 'https://example.org/?sig=private', 'https://example.org/ token=hidden'):
+            with self.subTest(bad=bad), self.assertRaises(HTTPException):
+                await chat.submit(self.member, dialogue.Ask(question='Azure: '+bad))
+
+    def test_article_destinations_and_limits(self):
+        import socket
+        from fde.articles import SourceError, public_socket, split_articles
+
+        for address in ('127.0.0.1', '10.0.0.1', '169.254.169.254', '168.63.129.16', '100.64.0.1', '224.0.0.1'):
+            with self.subTest(address=address), self.assertRaises(OSError):
+                public_socket((socket.AF_INET, socket.SOCK_STREAM, 6, '', (address, 443)))
+        url = 'https://example.org/guide'
+        self.assertEqual(split_articles(f'Azure: ({url}#intro) {url}.')[1], (url,))
+        with self.assertRaises(SourceError):
+            split_articles('Azure: '+' '.join(url+str(index) for index in range(4)))
+
     async def test_deep_research_isolates_public_brief_and_requires_full_coverage(self):
         from fastapi import HTTPException
         from fde import dialogue

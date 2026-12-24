@@ -43,7 +43,7 @@ def runtime_inputs(role):
     dependencies = set('''aiohttp azure-identity azure-storage-blob defusedxml fastapi httpx openai openpyxl
                           pydantic pyjwt pypdf uvicorn'''.split())
     if role == 'gateway':
-        files.update({'fde/enterprise.html', 'fde/enterprise.py', 'fde/dialogue.py', 'fde/learn.py', 'fde/topics.py', 'fde/graph_reader.py', 'fde/model.py',
+        files.update({'fde/enterprise.html', 'fde/enterprise.py', 'fde/dialogue.py', 'fde/articles.py', 'fde/learn.py', 'fde/topics.py', 'fde/graph_reader.py', 'fde/model.py',
                       'fde/turn_trace.py', 'research/topology.py', 'research/topology.js', 'research/azure2.json',
                       'node_modules/elkjs/lib/elk.bundled.js', 'node_modules/elkjs/LICENSE.md',
                       'node_modules/marked/lib/marked.esm.js', 'node_modules/marked/LICENSE',

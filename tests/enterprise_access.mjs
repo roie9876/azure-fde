@@ -172,6 +172,21 @@ test('automatic public research needs no picker and keeps private drafts isolate
     assert.match(await visual.innerText(), /Visual interpretation/);
     assert.doesNotMatch(await visual.innerText(), /Microsoft Learn/);
     assert.equal(await visual.locator('.report h4').innerText(), 'Request flow');
+    const linked = await page.evaluate(async () => {
+        const turn = { id: 'article', question: 'Explain Azure peering https://example.org/peering', retrieval: 'articles',
+            report: 'Peering [WEB1] and routing [MS1:P1]', selected: ['learn'], searched: ['learn', 'web1'],
+            failed: [], claims: [], cited: ['web1', 'learn'], citations: [
+                { name: 'example.org', source: 'web1', kind: 'article', location: 'WEB1', text: 'Article', url: 'https://example.org/peering' },
+                { name: 'Learn', source: 'learn', location: 'MS1:P1', text: 'Official', url: 'https://learn.microsoft.com/' }] };
+        renderTurn(turn);
+        const article = document.querySelector('#turns article:last-child');
+        return { copy: answerText(turn), html: await (await offlineAnswer(article)).text() };
+    });
+    assert.match(linked.copy, /1 linked article/);
+    assert.match(linked.copy, /https:\/\/example.org\/peering/);
+    assert.match(linked.html, /href="#source-1"/);
+    assert.match(linked.html, /href="https:\/\/example.org\/peering"/);
+    assert.doesNotMatch(linked.html, /Download original|Unavailable/);
     const copied = await page.evaluate(() => {
         const turn = { id: 'mixed', question: 'Compare the paths', retrieval: 'mixed',
             stages: { research: 'completed', report: 'validated', repair: 'unknown_reference', delivery: 'ready' },

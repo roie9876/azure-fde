@@ -16,6 +16,7 @@ IDS = RandomIdGenerator()
 RESOURCE = Resource({'service.name': NAME})
 SCOPE = InstrumentationScope('fde.enterprise.turns')
 FAILURE_MESSAGES = {
+    'article_unavailable': 'A linked public article could not be read.',
     'image_analysis_failed': 'The original image could not be analyzed. No OCR-only answer was substituted.',
     'image_question_too_large': 'Select smaller libraries with at most 10 images and 32 MiB of images in total.',
     'public_research_failed': 'The hosted agent could not return verified public sources. No partial answer was released.',
