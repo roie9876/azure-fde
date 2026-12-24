@@ -27,7 +27,7 @@ from fde.runtime import SourceError, public_question
 from pilot import documents
 from pilot.app import body
 from pilot.runner import JOB_SECONDS, TRACE_NOTICE, Research, prepare
-from research import fde_public, solo
+from research import app_service, fde_public, solo
 
 
 NAME = 'fde-background-pilot'
@@ -82,7 +82,7 @@ def trace_message(role, text):
 
 
 def record_turn(span, payload, terminal):
-    if (os.getenv('FDE_TRACE_PUBLIC_TURNS') != '1' or payload.get('trace_notice') != TRACE_NOTICE
+    if (not app_service.trace_public_turns() or payload.get('trace_notice') != TRACE_NOTICE
             or terminal.get('out_of_scope') or not terminal.get('text')):
         return
     try:
@@ -155,7 +155,7 @@ def build_server(run, load, get_tracer):
                     or data.get('design') not in (None, False)):
                 raise ValueError('Expected a gateway job.')
             payload, checkpoint = await asyncio.to_thread(load, data['job'], data['ticket'])
-            if (os.getenv('FDE_TRACE_PUBLIC_TURNS') == '1' and isinstance(payload, dict)
+            if (app_service.trace_public_turns() and isinstance(payload, dict)
                     and payload.get('trace_notice') != TRACE_NOTICE and payload.get('public_attachment')):
                 return JSONResponse({'detail': 'Reload the public data notice before uploading.'}, status_code=409)
             prepare(payload)
@@ -172,6 +172,7 @@ def build_server(run, load, get_tracer):
 
 
 def create_worker():
+    app_service.require_public_profile()
     from pilot.storage import BlobJobs
 
     account = os.environ['FDE_PILOT_ACCOUNT']

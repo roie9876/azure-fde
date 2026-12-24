@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 from collections import Counter
 from pathlib import Path
@@ -12,11 +13,86 @@ from uuid import UUID
 
 import httpx
 
-from package import ROOT, build, stage_agent
+if __package__:
+    from .package import ROOT, build, stage_agent
+else:
+    from package import ROOT, build, stage_agent
 
 
 AGENT = 'fde-background-pilot'
 PILOT = ROOT / 'pilot'
+ENTERPRISE = ROOT / 'infra/enterprise.bicep'
+
+
+def installation_profile(*, enable_knowledge=False, tenant_id=None, admin_id=None, admin_type=None):
+    if type(enable_knowledge) is not bool:
+        raise ValueError('enableKnowledge must be a boolean.')
+    if not enable_knowledge:
+        if any(value is not None for value in (tenant_id, admin_id, admin_type)):
+            raise ValueError('Enterprise identity settings require --enable-knowledge.')
+        return dict(enableKnowledge=False)
+    if admin_type not in ('User', 'Group'):
+        raise ValueError('Choose an initial enterprise admin type: User or Group.')
+    try:
+        tenant, admin = UUID(tenant_id or ''), UUID(admin_id or '')
+    except ValueError:
+        raise ValueError('Provide the Entra tenant ID and initial admin object ID as UUIDs.') from None
+    if not tenant.int or not admin.int or tenant == admin:
+        raise ValueError('Expected distinct, nonempty tenant and initial admin object IDs.')
+    return dict(enableKnowledge=True, settings=dict(
+        FDE_ENABLE_KNOWLEDGE='1', FDE_AUTH_MODE='entra', FDE_ENTRA_TENANT_ID=str(tenant),
+        FDE_INITIAL_ADMIN_ID=str(admin), FDE_INITIAL_ADMIN_TYPE=admin_type, FDE_TRACE_PUBLIC_TURNS='0',
+        OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT='false'))
+
+
+def enterprise_parameters(profile, location, chat_sku):
+    if profile.get('enableKnowledge') is not True:
+        raise ValueError('The enterprise foundation requires --enable-knowledge.')
+    if not location or not re.fullmatch(r'[a-z][a-z0-9]{1,62}', location):
+        raise ValueError('Specify --location using an Azure region name, for example eastus2.')
+    if chat_sku not in ('DataZoneStandard', 'GlobalStandard'):
+        raise ValueError('Choose --chat-sku DataZoneStandard or GlobalStandard for model processing.')
+    settings = profile['settings']
+    return dict(location=location, chatSku=chat_sku, tenantId=settings['FDE_ENTRA_TENANT_ID'],
+                initialAdminId=settings['FDE_INITIAL_ADMIN_ID'], initialAdminType=settings['FDE_INITIAL_ADMIN_TYPE'])
+
+
+def bicep_cli():
+    return shutil.which('bicep') or shutil.which(str(Path.home() / '.azure/bin/bicep'))
+
+
+def compile_foundation():
+    compiler = bicep_cli()
+    if not compiler:
+        raise ValueError('Offline foundation checks require the Bicep CLI on PATH or in ~/.azure/bin.')
+    if not ENTERPRISE.is_file():
+        raise ValueError('This distribution does not include the enterprise foundation.')
+    result = subprocess.run([compiler, 'build', str(ENTERPRISE), '--no-restore', '--stdout'],
+                            cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    if result.returncode:
+        raise ValueError('Enterprise Bicep compilation failed.')
+    return json.loads(result.stdout)
+
+
+def check_foundation(profile, args):
+    values = enterprise_parameters(profile, args.location, args.chat_sku)
+    if args.model != 'gpt-5.4-mini' or args.publisher_id:
+        raise ValueError('The enterprise foundation uses gpt-5.4-mini and does not grant a public publisher role.')
+    values.update(chatCapacity=args.capacity, embeddingCapacity=args.embedding_capacity)
+    template = compile_foundation()
+    config = template['outputs']['config']['value']
+    if config.get('enableKnowledge') is not True or template['parameters'].keys() != values.keys():
+        raise ValueError('Enterprise template and installer inputs do not match.')
+    for name, value in values.items():
+        spec = template['parameters'][name]
+        if ('allowedValues' in spec and value not in spec['allowedValues'] or
+                spec['type'] == 'int' and not spec['minValue'] <= value <= spec['maxValue']):
+            raise ValueError(f'Invalid enterprise template parameter: {name}.')
+    return dict(mode='offline', template=ENTERPRISE.relative_to(ROOT).as_posix(),
+                parameters={name: {'value': value} for name, value in values.items()},
+                requiredAnalyzerDefaults=config['requiredAnalyzerDefaults'],
+                pending=['tenant and policy', 'region and quota', 'cost and data residency', 'Azure validation and what-if',
+                         'effective access and endpoints', 'Content Understanding model support and defaults'])
 
 
 def command(*args, cwd=ROOT):
@@ -78,11 +154,17 @@ def configure(subscription, config):
     return env
 
 
+def require_public_foundation(config):
+    if config.get('enableKnowledge', False) is not False:
+        raise RuntimeError('The public installer cannot reuse an enterprise foundation.')
+
+
 def foundation(subscription, group):
     record = az(subscription, 'deployment', 'group', 'show', '-g', group, '-n', 'fde-foundation',
                 '--query', '{state:properties.provisioningState,config:properties.outputs.config.value}')
     if record['state'] != 'Succeeded' or not record['config']:
         raise RuntimeError('Expected a successful fde-foundation deployment.')
+    require_public_foundation(record['config'])
     return record['config']
 
 
@@ -142,6 +224,7 @@ def deploy_template(subscription, group, name, template, parameters, *, apply):
 
 
 def gateway(subscription, group, config, principal, *, activate, apply):
+    require_public_foundation(config)
     parameters = dict(config=config, agentPrincipalId=principal, activate=activate)
     return deploy_template(subscription, group, 'fde-gateway' if activate else 'fde-permissions',
                            'gateway.bicep', parameters, apply=apply)
@@ -228,6 +311,23 @@ def upload(subscription, group, site, archive):
 
 
 def release(args):
+    profile = installation_profile(enable_knowledge=args.enable_knowledge, tenant_id=args.tenant_id,
+                                   admin_id=args.initial_admin_id, admin_type=args.initial_admin_type)
+    if getattr(args, 'check_entra', None):
+        if __package__:
+            from .entra import check_registration
+        else:
+            from entra import check_registration
+        print(json.dumps(check_registration(profile, args.workspace_host, args.check_entra), indent=2))
+        return
+    if getattr(args, 'check_foundation', False):
+        print(json.dumps(check_foundation(profile, args), indent=2))
+        return
+    if args.check_profile:
+        print(json.dumps(profile, indent=2))
+        return
+    if profile['enableKnowledge'] or os.getenv('FDE_ENABLE_KNOWLEDGE', '0') != '0':
+        raise ValueError('Knowledge requires a separate enterprise installation. Use --check-profile or --check-foundation.')
     subscription, group = str(UUID(args.subscription)), args.group
     location = az(subscription, 'group', 'show', '-n', group, '--query', 'location')
     if args.resume or args.verify:
@@ -277,8 +377,12 @@ def release(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--subscription', required=True, help='Subscription ID')
-    parser.add_argument('--group', required=True, help='Dedicated resource group for this installation')
+    parser.add_argument('--subscription', help='Subscription ID')
+    parser.add_argument('--group', help='Dedicated resource group for this installation')
+    parser.add_argument('--enable-knowledge', action='store_true', help='Separate enterprise profile (offline check only)')
+    parser.add_argument('--tenant-id', help='Enterprise Entra tenant ID')
+    parser.add_argument('--initial-admin-id', help='Enterprise administrator user or group object ID')
+    parser.add_argument('--initial-admin-type', choices=['User', 'Group'])
     parser.add_argument('--location', help='Defaults to the resource group location')
     parser.add_argument('--model', choices=['gpt-5.4-mini', 'gpt-6.3-astra'], default='gpt-5.4-mini')
     parser.add_argument('--capacity', type=int, default=50)
@@ -286,6 +390,29 @@ if __name__ == '__main__':
     parser.add_argument('--publisher-id', help='Optional user object ID for project-scoped Foundry User')
     parser.add_argument('--resume', action='store_true', help='Reuse the successful foundation and active agent version')
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--check-profile', action='store_true', help='Check installation settings offline; do not contact Azure')
+    if ENTERPRISE.is_file():
+        parser.add_argument('--chat-sku', choices=['DataZoneStandard', 'GlobalStandard'], help='Enterprise chat processing boundary')
+        parser.add_argument('--embedding-capacity', type=int, help='Enterprise embedding deployment capacity (default: 10)')
+        mode.add_argument('--check-foundation', action='store_true', help='Compile and inspect the enterprise template offline')
+        parser.add_argument('--workspace-host', help='Enterprise workspace DNS name')
+        mode.add_argument('--check-entra', type=Path, metavar='SNAPSHOT', help='Check reusable Entra registrations offline')
+    parser.set_defaults(check_foundation=False, chat_sku=None, embedding_capacity=None, check_entra=None, workspace_host=None)
     mode.add_argument('--apply', action='store_true', help='Apply the preview and deploy the release')
     mode.add_argument('--verify', action='store_true', help='Check live configuration and HTTP readiness without Azure writes or model calls')
-    release(parser.parse_args())
+    args = parser.parse_args()
+    offline = args.check_profile or args.check_foundation or args.check_entra
+    if offline and args.resume:
+        parser.error('Offline checks cannot resume a deployment.')
+    if args.workspace_host is not None and not args.check_entra:
+        parser.error('--workspace-host requires --check-entra.')
+    if not args.check_foundation and (args.chat_sku or args.embedding_capacity is not None):
+        parser.error('--chat-sku and --embedding-capacity require --check-foundation.')
+    if args.embedding_capacity is None:
+        args.embedding_capacity = 10
+    if not offline and not (args.subscription and args.group):
+        parser.error('--subscription and --group are required unless checking offline.')
+    try:
+        release(args)
+    except ValueError as error:
+        parser.error(str(error))

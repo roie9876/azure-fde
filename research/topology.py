@@ -8,7 +8,6 @@ from pydantic import BaseModel, Field, model_validator
 
 from fde.browser import AZURE_ICONS
 from fde.runtime import SourceError, public_question
-from research.editor_design import unique_review_fields
 
 
 ICONS = {
@@ -216,6 +215,12 @@ def split_dense_view(view):
 
 
 def extract(text, *, multiple=False, limit=MAX_VIEWS):
+    def unique_review_fields(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError('Duplicate topology field')
+        return fields
+
     opening = re.compile(r'^```fde-topology[ \t]*\r?$', re.M | re.I)
     closing = re.compile(r'^```[ \t]*\r?$', re.M)
     views, parts, result, components = [], [], {}, {}

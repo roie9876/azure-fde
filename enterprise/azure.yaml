@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+
+name: fde-enterprise-research
+services:
+    fde-enterprise-research:
+        project: ./.fde/worker/
+        host: azure.ai.agent
+        language: python
+        uses:
+            - project
+        agentEndpoint:
+            protocols:
+                - invocations
+        codeConfiguration:
+            dependencyResolution: remote_build
+            entryPoint: main.py
+            runtime: python_3_13
+        container:
+            resources:
+                cpu: "1"
+                memory: 2Gi
+        description: Research a standalone public Azure question and return only a cited report and Learn evidence to FDE Enterprise.
+        environmentVariables:
+            - name: FDE_AUTH_MODE
+              value: foundry-pilot
+            - name: FDE_MANAGED_IDENTITY
+              value: "1"
+            - name: FDE_PILOT_LIVE
+              value: "1"
+            - name: FDE_RUN_LIVE
+              value: "1"
+            - name: FDE_SCOPES
+              value: chat
+            - name: FDE_PILOT_ATTACHMENTS
+              value: "0"
+            - name: FDE_ENABLE_KNOWLEDGE
+              value: "0"
+            - name: FDE_TRACE_PUBLIC_TURNS
+              value: "0"
+            - name: FDE_TRACE_ENTERPRISE_TURNS
+              value: ${FDE_TRACE_ENTERPRISE_TURNS}
+            - name: FDE_TRACE_METADATA
+              value: "1"
+            - name: OTEL_SDK_DISABLED
+              value: "false"
+            - name: OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
+              value: "false"
+            - name: FDE_ACCOUNT
+              value: ${AZURE_AI_ACCOUNT_NAME}
+            - name: FDE_DEPLOYMENT
+              value: ${AZURE_AI_MODEL_DEPLOYMENT_NAME}
+        kind: hosted
+        name: fde-enterprise-research
+        protocols:
+            - protocol: invocations
+              version: 2.0.0
+    project:
+        host: azure.ai.project
+        endpoint: ${AZURE_AI_PROJECT_ENDPOINT}
+infra:
+    provider: microsoft.foundry

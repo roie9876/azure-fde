@@ -1,3 +1,4 @@
+import base64
 import os
 import re
 from typing import TypeVar
@@ -11,15 +12,20 @@ from dotenv import load_dotenv
 from openai import AsyncOpenAI, OpenAIError
 from pydantic import BaseModel, ValidationError
 
-from .runtime import ROOT
+from .runtime import FOUNDRY_SCOPE, ROOT
 
 
 Result = TypeVar("Result", bound=BaseModel)
-FOUNDRY_SCOPE = "https://ai.azure.com/.default"
 
 
 class ModelUnavailable(Exception):
     pass
+
+
+class ReportUnavailable(ModelUnavailable):
+    def __init__(self, code):
+        super().__init__('Report generation failed.')
+        self.report_code = code
 
 
 class ModelAccessDenied(ModelUnavailable):
@@ -30,10 +36,11 @@ class ModelAccessDenied(ModelUnavailable):
 
 
 class AzureModel:
-    def __init__(self):
-        load_dotenv(ROOT / ".env")
+    def __init__(self, *, deployment=None):
+        if os.getenv("FDE_MANAGED_IDENTITY") != "1":
+            load_dotenv(ROOT / ".env")
         account = os.getenv("FDE_ACCOUNT", "")
-        self.name = os.getenv("FDE_DEPLOYMENT", "")
+        self.name = deployment or os.getenv("FDE_DEPLOYMENT", "")
         if not re.fullmatch(r"[a-zA-Z0-9-]{2,64}", account) or not self.name:
             raise ValueError("Set FDE_ACCOUNT and FDE_DEPLOYMENT for the Azure OpenAI resource.")
         if os.getenv("FDE_MANAGED_IDENTITY") == "1":
@@ -50,6 +57,37 @@ class AzureModel:
 
     async def generate(self, instructions: str, context: str, schema: type[Result]) -> tuple[Result, int]:
         return await self._generate(self.chat, instructions, context, schema)
+
+    @staticmethod
+    def user_input(question, images):
+        content = [{'type': 'input_text', 'text': question}]
+        for number, (media_type, data) in enumerate(images, 1):
+            if media_type not in ('image/png', 'image/jpeg'):
+                raise ValueError('Expected a PNG or JPEG image.')
+            encoded = base64.b64encode(data).decode('ascii')
+            content.extend([{'type': 'input_text', 'text': f'Image {number}'},
+                            {'type': 'input_image', 'detail': 'high', 'image_url': f'data:{media_type};base64,{encoded}'}])
+        return [{'role': 'user', 'content': content}]
+
+    async def compose(self, instructions, context, images):
+        try:
+            response = await self.client.responses.create(model=self.name, instructions=instructions, store=False,
+                input=self.user_input(context, images), max_output_tokens=16384, timeout=240)
+        except OpenAIError as error:
+            status = getattr(error, 'status_code', None)
+            if status not in (408, 500, 502, 503, 504, None):
+                raise
+            raise ReportUnavailable(f'model_http_{status}' if status else 'model_transport') from None
+        if response.status != 'completed' or not response.output_text:
+            raise ReportUnavailable('model_incomplete' if response.status != 'completed' else 'model_empty')
+        return response.output_text
+
+    async def vision(self, instructions, question, images, schema):
+        response = await self.client.responses.parse(model=self.name, instructions=instructions, store=False,
+            input=self.user_input(question, images), text_format=schema, max_output_tokens=6000, timeout=150)
+        if response.status != 'completed' or not isinstance(response.output_parsed, schema):
+            raise ModelUnavailable('Incomplete image analysis.')
+        return response.output_parsed
 
     async def review(self, deployment: str, instructions: str, context: str, schema: type[Result]) -> tuple[Result, int]:
         client = OpenAIChatClient(model=deployment, async_client=self.client)

@@ -170,12 +170,32 @@ class Hosted(unittest.IsolatedAsyncioTestCase):
             return dict(type='result', text='Synthetic answer')
 
         self.enterContext(patch('pilot.remote.RemoteResearch.__call__', research))
+        with patch.dict(os.environ, FDE_ENABLE_KNOWLEDGE='1'):
+            with self.assertRaisesRegex(RuntimeError, 'separate enterprise'):
+                app.create_app()
         gateway = app.create_app()
         headers = {'X-FDE': 'workspace', 'Origin': 'https://' + host, 'X-FDE-Pilot': uuid4().hex, 'Idempotency-Key': uuid4().hex}
         async with gateway.router.lifespan_context(gateway), httpx.AsyncClient(base_url='https://' + host,
                 transport=httpx.ASGITransport(app=gateway), headers=headers) as browser, asyncio.timeout(5):
             self.assertFalse((await browser.get('/api/solo')).json()['offline'])
             self.assertEqual((await browser.get('/api/solo')).json()['trace_notice'], payload['trace_notice'])
+            self.assertEqual((await browser.get('/api/knowledge/sources')).status_code, 404)
+            self.assertEqual((await browser.get('/api/knowledge')).status_code, 404)
+            self.assertEqual((await browser.get('/api/knowledge/available')).status_code, 404)
+            self.assertEqual((await browser.get('/api/knowledge/search-capacity')).status_code, 404)
+            self.assertEqual((await browser.get('/api/chat')).status_code, 404)
+            self.assertEqual((await browser.post('/api/chat/turns', json={})).status_code, 404)
+            self.assertEqual((await browser.post('/api/preview/examples', json={})).status_code, 404)
+            self.assertEqual((await browser.put('/api/knowledge/policy', json={})).status_code, 404)
+            self.assertEqual((await browser.post('/api/knowledge/sources', json={})).status_code, 404)
+            for path in ('resolve', 'requests', 'requests/demo/dismiss', 'demo/draft'):
+                self.assertEqual((await browser.post('/api/knowledge/locations/'+path, json={})).status_code, 404)
+            upload = f'/api/knowledge/sources/{uuid4().hex}/files/0'
+            self.assertEqual((await browser.put(upload + '?revision=1', content=b'synthetic')).status_code, 404)
+            self.assertEqual((await browser.post(upload + '/scan', json=dict(revision=1))).status_code, 404)
+            for extra in [dict(enableKnowledge=True), dict(source_ids=['private-library'])]:
+                self.assertEqual((await browser.post(app.JOBS, json={**payload, **extra})).status_code, 422)
+            self.assertFalse(self.container.objects)
             self.assertEqual((await browser.post(app.JOBS, json=dict(question='Azure?', public_metered=True))).status_code, 409)
             self.assertEqual((await browser.post('/api/solo', json=payload)).status_code, 405)
             self.assertEqual((await browser.post(app.JOBS, json=payload, headers={'origin': 'https://other.test'})).status_code, 403)
@@ -268,6 +288,12 @@ class Hosted(unittest.IsolatedAsyncioTestCase):
                         context=['hidden_history'], skill_edits={'test': 'hidden_edit'})
             answer = dict(text='Storage Blob Data Reader.', activity=['hidden_tools'])
             with provider.get_tracer('test').start_as_current_span('invoke_agent') as span:
+                with patch.dict(os.environ, FDE_ENABLE_KNOWLEDGE='1'):
+                    worker.record_turn(span, turn, answer)
+                    self.assertNotIn('gen_ai.input.messages', span.attributes)
+                    self.assertNotIn('gen_ai.output.messages', span.attributes)
+                    with self.assertRaisesRegex(RuntimeError, 'separate enterprise'):
+                        worker.create_worker()
                 worker.record_turn(span, payload, answer)
                 worker.record_turn(span, turn, dict(answer, out_of_scope=True))
                 worker.record_turn(span, turn, dict(text='secret=hidden_value'))

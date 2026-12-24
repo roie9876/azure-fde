@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+
+const packages = createRequire(new URL('../.fde/browser-test/package.json', import.meta.url));
+const { chromium } = packages('playwright-core');
+const origin = 'https://workspace.example';
+const config = { enabled: true, client: randomUUID(), tenant: randomUUID(), scope: `api://${randomUUID()}/access_as_user` };
+const html = readFileSync(new URL('../fde/enterprise.html', import.meta.url), 'utf8').replaceAll('FDE_BROWSER_MODE', 'azure');
+const script = readFileSync(new URL('../node_modules/@azure/msal-browser/lib/msal-browser.min.js', import.meta.url));
+
+async function workspace(context) {
+    const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--disable-background-networking'] });
+    context.after(() => browser.close());
+    const profile = await browser.newContext({ serviceWorkers: 'block' });
+    profile.setDefaultTimeout(6000);
+    await profile.route('**/*', route => {
+        const url = new URL(route.request().url());
+        if (url.origin === origin) {
+            if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: html });
+            if (url.pathname === '/auth/config') return route.fulfill({ json: config });
+            if (url.pathname === '/msal-browser.js') return route.fulfill({ contentType: 'text/javascript', body: script });
+            if (url.pathname === '/solo-markdown.js') return route.fulfill({ contentType: 'text/javascript', body: readFileSync(new URL('../node_modules/marked/lib/marked.esm.js', import.meta.url)) });
+            if (url.pathname === '/fde-topology.js') return route.fulfill({ contentType: 'text/javascript', body: readFileSync(new URL('../research/topology.js', import.meta.url)) });
+            if (url.pathname === '/fde-layout.js') return route.fulfill({ contentType: 'text/javascript', body: readFileSync(new URL('../node_modules/elkjs/lib/elk.bundled.js', import.meta.url)) });
+            if (url.pathname === '/fde-azure2/aks.svg') return route.fulfill({ contentType: 'image/svg+xml', body: JSON.parse(readFileSync(new URL('../research/azure2.json', import.meta.url)))['compute/Kubernetes_Services'] });
+            if (url.pathname === '/icons.svg') return route.fulfill({ contentType: 'image/svg+xml', body: '<svg/>' });
+        }
+        if (url.origin === 'https://login.microsoftonline.com' && url.pathname.endsWith('/authorize')) {
+            return route.fulfill({ contentType: 'text/html', body: '<title>Account selection</title>' });
+        }
+        return route.abort();
+    });
+    const page = await profile.newPage();
+    await page.goto(origin);
+    return page;
+}
+
+test('automatic public research needs no picker and keeps private drafts isolated', async context => {
+    const page = await workspace(context);
+    const sent = [];
+    let progress;
+    await page.evaluate(() => {
+        const client = msal.PublicClientApplication.prototype;
+        client.loginPopup = async () => ({ account: { name: 'Synthetic user' } });
+        client.acquireTokenSilent = async () => ({ accessToken: 'synthetic' });
+    });
+    await page.route('**/api/**', route => {
+        const current = new URL(route.request().url()).pathname;
+        if (current === '/api/session') return route.fulfill({ json: { offline: false, roles: ['FDE.User'], permissions: ['ask'] } });
+        if (current === '/api/knowledge') return route.fulfill({ json: { sources: [], approvals: [], providers: {} } });
+        if (current === '/api/chat') return route.fulfill({ json: { deep_research: true, trace_notice: 'enterprise-turn-v1', topics: [], collections: [],
+            libraries: [{ id: 'doc', name: 'Synthetic', revision: 1, version: 1, tag: 'doc' }] } });
+        if (current === '/api/chat/turns') {
+            sent.push(route.request().postDataJSON());
+            return route.fulfill({ json: { id: randomUUID() } });
+        }
+        if (current.startsWith('/api/chat/turns/') && progress) return route.fulfill({ json: { status: 'searching', progress } });
+        if (current.startsWith('/api/chat/turns/') && sent.at(-1).question === 'How do I bake bread?') {
+            return route.fulfill({ json: { id: current.split('/').at(-1), question: sent.at(-1).question,
+                status: 'answered', retrieval: 'out_of_scope', failed: [], claims: [], citations: [], searched: [],
+                report: 'I can only help with questions about Azure or Microsoft.' } });
+        }
+        if (current.startsWith('/api/chat/turns/')) return route.fulfill({ json: {
+            id: current.split('/').at(-1), question: sent.at(-1).question, status: 'answered', claims: [], failed: [],
+            run: { depth: 'standard', lead: 4, reviewer: 0, tools: 7, tokens: 2400, seconds: 22, timeline: [{ step: 'search_docs', seconds: 3 }], timings: [] },
+            selected: ['learn'], searched: ['learn'], cited: ['learn'], retrieval: 'deep',
+            diagram_icons: { aks: 'compute/Kubernetes_Services' },
+            views: ['Connectivity', 'Configuration'].map(title => ({ title,
+                nodes: [{ id: 'app', label: 'App', kind: 'external' }, { id: 'aks', label: 'AKS', kind: 'aks', vnet: 'Lab', subnet: 'Apps' }],
+                edges: [{ source: 'app', target: 'aks', label: 'HTTPS', kind: 'traffic' }] })),
+            report: '## Design\n\n**Use private DNS** [MS1:P1]\n\n<img src=x onerror=alert(1)>',
+            citations: [{ source: 'learn', name: 'DNS', text: 'Private DNS', location: 'MS1:P1', url: 'https://learn.microsoft.com/' }]
+        } });
+        return route.fulfill({ json: [] });
+    });
+    await page.locator('#signin').click();
+    const question = page.locator('#question');
+    for (const width of [1440, 390, 320]) {
+        await page.setViewportSize({ width, height: 850 });
+        if (width !== 1440) {
+            await page.locator('#choose-sources').click();
+            await page.locator('input[value="learn"]').check();
+            assert.equal(await page.locator('#topic-field').isVisible(), false);
+            await page.locator('#apply-sources').click();
+        }
+        assert.equal(await page.locator('#public-research-field').isVisible(), false);
+        await page.locator('#turn-notice').waitFor();
+        assert.match(await page.locator('#turn-notice').innerText(), /private questions and answers/);
+        await question.fill('Design a synthetic Azure network.');
+        progress = { step: 'scope', label: 'Checking topic', tools: 0, recent: [] };
+        await page.locator('#send').click();
+        await page.getByText('Checking topic', { exact: true }).waitFor();
+        assert.equal(await page.locator('#thinking-recent').textContent(), '');
+        progress = { step: 'read_doc', label: 'Reading Microsoft Learn', tools: 3, recent: ['Checking topic', 'Finding Microsoft Learn guides'] };
+        await page.getByText('Reading Microsoft Learn', { exact: true }).waitFor();
+        assert.match(await page.locator('#thinking-stats').innerText(), /3 tool calls/);
+        assert.match(await page.locator('#thinking-recent').innerText(), /Finding Microsoft Learn guides/);
+        assert.equal(await page.locator('#pending .phase use').getAttribute('href'), '/icons.svg#learn');
+        assert.ok(await page.locator('#pending').evaluate(node => node.scrollWidth <= node.clientWidth));
+        progress = null;
+        await page.locator('.report strong').last().waitFor();
+        await page.locator('#pending').waitFor({ state: 'hidden' });
+        const article = page.locator('#turns article').last();
+        await article.locator('.chart-scene svg .component image').first().waitFor();
+        await article.getByRole('button', { name: 'Configuration', exact: true }).click();
+        await article.locator('figure:not([inert])').getByTitle('Fit diagram').click();
+        assert.equal(await article.locator('.chart-scene svg').count(), 2);
+        await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+            writeText: async text => { window.copied = text; }
+        } }));
+        await article.getByText('Copy answer', { exact: true }).click();
+        await page.waitForFunction(() => window.copied?.startsWith('Standard research'));
+        assert.match(await page.evaluate(() => window.copied), /## Diagram: Configuration/);
+        await article.getByText('Copy report', { exact: true }).click();
+        await page.waitForFunction(() => window.copied?.startsWith('# FDE troubleshooting report'));
+        assert.match(await page.evaluate(() => window.copied), /> Private DNS[\s\S]+7 tools[\s\S]+search_docs/);
+        for (const [label, filename] of [['Download answer', 'fde-answer.html'], ['Draw.io', 'fde-architecture.drawio']]) {
+            const [download] = await Promise.all([page.waitForEvent('download'), article.getByText(label, { exact: true }).last().click()]);
+            assert.equal(download.suggestedFilename(), filename);
+            const content = readFileSync(await download.path(), 'utf8');
+            if (filename.endsWith('.html')) {
+                assert.equal(content.match(/data:image\/svg\+xml,/g)?.length, 2);
+                assert.match(content, /href="#source-1"/);
+                assert.doesNotMatch(content, /<script|<button|<img |href="\/fde-azure2/);
+            } else assert.equal(content.match(/<diagram /g)?.length, 2);
+        }
+        assert.equal(await page.locator('.report img').count(), 0);
+        await page.locator('.report button').last().click();
+        assert.ok(await page.locator('.evidence[open]').count());
+        assert.equal(sent.at(-1).learn_topic, undefined);
+        assert.equal(sent.at(-1).public_research_question, undefined);
+        assert.equal(sent.at(-1).deep_research, true);
+        assert.equal(sent.at(-1).trace_notice, 'enterprise-turn-v1');
+    }
+    assert.deepEqual(sent.map(item => item.sources), [{}, { learn: 0 }, { learn: 0 }]);
+    await page.setViewportSize({ width: 1258, height: 850 });
+    const mixed = 'Based on this diagram and Microsoft Learn, how does the agent reach the internet?';
+    await question.fill(mixed);
+    await page.locator('#choose-sources').click();
+    await page.locator('input[value="doc"]').check();
+    await page.locator('#apply-sources').click();
+    assert.equal(await question.inputValue(), mixed);
+    assert.ok(await page.locator('#send').isEnabled());
+    await page.setViewportSize({ width: 320, height: 850 });
+    assert.ok(await page.locator('#send').isEnabled());
+    assert.equal(await page.locator('#public-research-question').count(), 0);
+    await page.locator('#send').click();
+    await page.locator('#pending').waitFor({ state: 'hidden' });
+    assert.equal(sent.at(-1).question, mixed);
+    assert.deepEqual(Object.keys(sent.at(-1).sources).sort(), ['doc', 'learn']);
+    assert.equal(sent.at(-1).public_research_question, undefined);
+    await question.fill('Private draft');
+    await page.locator('#choose-sources').click();
+    await page.locator('input[value="doc"]').uncheck();
+    await page.locator('#apply-sources').click();
+    assert.equal(await question.inputValue(), '');
+    await question.fill('How do I bake bread?');
+    await page.locator('#send').click();
+    await page.getByText('I can only help with questions about Azure or Microsoft.').waitFor();
+    assert.equal(await page.locator('#pending').isVisible(), false);
+    assert.equal(await page.locator('#resume-turn').isVisible(), false);
+    assert.equal(await page.locator('#turns article').last().locator('.answer-actions,.evidence,.trace').count(), 0);
+    assert.ok(await question.isEditable());
+    await page.evaluate(() => renderTurn({ id: 'visual', question: 'Explain this diagram', retrieval: 'vision',
+        report: '## Request flow\n\nThe client connects to the gateway.', selected: ['doc'], searched: ['doc'],
+        failed: [], claims: [], cited: ['doc'], citations: [{ name: 'Lab', source: 'doc', path: 'Lab.png',
+            text: 'Arrow from client to gateway', location: 'Original image 1', generated: true, kind: 'vision' }] }));
+    const visual = page.locator('#turns article').last();
+    assert.match(await visual.innerText(), /Visual interpretation/);
+    assert.doesNotMatch(await visual.innerText(), /Microsoft Learn/);
+    assert.equal(await visual.locator('.report h4').innerText(), 'Request flow');
+    const copied = await page.evaluate(() => {
+        const turn = { id: 'mixed', question: 'Compare the paths', retrieval: 'mixed',
+            stages: { research: 'completed', report: 'validated', repair: 'unknown_reference', delivery: 'ready' },
+            trace_id: 'synthetic-operation',
+            report: '**Egress** [LIB3]\n\n| Path | Evidence |\n| --- | --- |\n| Direct | Routing [MS7:P2] |',
+            selected: ['doc', 'learn'], searched: ['doc', 'learn'], failed: [], claims: [], cited: ['doc', 'learn'],
+            citations: [{ name: 'Lab', source: 'doc', path: 'Lab.png', text: 'HTTPS', generated: true,
+                kind: 'vision', ref: 'LIB3', location: 'Original image 1' }, { source: 'learn', name: 'Routes',
+                text: 'Direct', ref: 'MS7:P2', location: 'MS7:P2', url: 'https://learn.microsoft.com/' }] };
+        renderTurn(turn);
+        return answerText(turn, true);
+    });
+    const combined = page.locator('#turns article').last();
+    assert.match(copied, /1 library .* 1 Microsoft Learn source\n/);
+    assert.match(copied, /Trace ID: synthetic-operation/);
+    assert.match(copied, /Private synthesis: validated/);
+    assert.match(copied, /Report repair: unknown_reference/);
+    assert.match(copied, /\[LIB3\] Lab \/ Lab.png \/ Original image 1/);
+    await combined.locator('.report strong + button, .report p button').first().click();
+    await combined.locator('.report table button').click();
+    assert.equal(await combined.locator('.evidence[open]').count(), 2);
+});
+
+test('an abandoned Microsoft popup cannot block sign-in in a second FDE tab', async context => {
+    const page = await workspace(context);
+    const [popup] = await Promise.all([page.waitForEvent('popup'), page.locator('#signin').click()]);
+    await popup.waitForURL(url => url.pathname.endsWith('/authorize'));
+    const [restored] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.open(location.origin); })]);
+    await restored.waitForFunction(() => !document.getElementById('signin')?.disabled);
+    await popup.close();
+    await page.close();
+    const [fresh] = await Promise.all([restored.waitForEvent('popup'), restored.locator('#signin').click()]);
+    await fresh.waitForURL(url => url.pathname.endsWith('/authorize'));
+    assert.equal(await fresh.title(), 'Account selection');
+    assert.equal(await restored.locator('#access').isVisible(), false);
+});
+
+test('only a rejected initial session can refresh once, and later failures stay private', async context => {
+    const page = await workspace(context);
+    for (const [refusal, expected, message] of [[401, [false, true], /session.*401/], [403, [false], /403.*FDE role/],
+                                                [503, [false, true, false], /unavailable.*503/]]) {
+        await page.reload();
+        await page.evaluate(() => {
+            window.renewals = [];
+            const client = msal.PublicClientApplication.prototype;
+            client.loginPopup = async () => ({ account: { name: 'Synthetic user' } });
+            client.acquireTokenSilent = async ({ forceRefresh }) => {
+                window.renewals.push(forceRefresh);
+                return { accessToken: 'synthetic' };
+            };
+        });
+        let sessions = 0;
+        await page.route('**/api/**', route => {
+            const current = new URL(route.request().url()).pathname;
+            if (current === '/api/session') {
+                if (++sessions === 1 && refusal !== 403) return route.fulfill({ status: 401 });
+                if (refusal === 503) return route.fulfill({ json: { offline: false, roles: ['FDE.User'], permissions: ['ask'] } });
+            }
+            return route.fulfill({ status: refusal, json: { detail: 'Private response text' } });
+        });
+        await page.locator('#signin').click();
+        const alert = page.locator('#message[role=alert]');
+        await alert.waitFor();
+        assert.match(await alert.innerText(), message);
+        assert.doesNotMatch(await alert.innerText(), /Private|Synthetic/);
+        assert.deepEqual(await page.evaluate(() => window.renewals), expected);
+        assert.equal(await page.locator('#access').isVisible(), false);
+        assert.equal(await page.locator('#signin').isEnabled(), true);
+        await page.unroute('**/api/**');
+    }
+});

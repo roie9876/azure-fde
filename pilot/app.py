@@ -139,6 +139,7 @@ def capped_designs(run, site):
 
 
 def create_app(service=None):
+    app_service.require_public_profile()
     if os.getenv('FOUNDRY_AGENT_ID') or os.getenv('CONTAINER_APP_NAME'):
         raise RuntimeError('The browser gateway must run separately from the agent.')
     site = app_service.PublicSite() if os.getenv('WEBSITE_HOSTNAME') else None
@@ -183,7 +184,7 @@ def create_app(service=None):
     solo_web.register_pages(app, require_access, standalone=True)
 
     def trace_notice():
-        if site and os.getenv('FDE_TRACE_PUBLIC_TURNS') == '1':
+        if site and app_service.trace_public_turns():
             return TRACE_NOTICE
         return getattr(service, 'trace_notice', None)
 

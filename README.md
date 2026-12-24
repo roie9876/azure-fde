@@ -4,13 +4,66 @@
 [![Infrastructure: Bicep](https://img.shields.io/badge/Infrastructure-Bicep-0078d4)](infra/azuredeploy.bicep)
 [![License: MIT](https://img.shields.io/badge/License-MIT-157354)](LICENSE)
 
-**An open-source AI agent for Azure architecture reviews.** Compare design options, check the Microsoft Learn passages behind a recommendation, and take an editable network diagram into your next review.
+**Azure FDE answers architecture questions with cited evidence and editable diagrams.** Research Microsoft Learn, compare designs, or use FDE Enterprise to check a proposal against your organization's published standards.
 
-[![Azure FDE connects 13 design skills and eight research tools with Microsoft Learn, Azure pricing and AWS documentation for comparisons.](docs/social-preview.png)](docs/fde-map.png)
+[![Azure FDE capabilities: Microsoft Learn research, design skills and pricing; Enterprise adds Entra access, persistent libraries, Foundry IQ on Azure AI Search, full image analysis and combined answers.](docs/fde-capabilities.png)](docs/fde-capabilities.png)
 
-[Deploy a Foundry Hosted Agent and web UI with Bicep](#deploy-your-own)
+| Edition | What you can ask | Get started |
+| --- | --- | --- |
+| **Azure FDE** | Compare Azure services, review a design or explain a diagram. Attachments are temporary. | [Examples](#try-these-questions) · [Deploy the public app](#deploy-your-own) |
+| **FDE Enterprise** | Ask about a published library, inspect a private diagram or compare a policy with Microsoft Learn. Access requires Entra sign-in. | [Ask a library](#fde-enterprise) · [Preview and Azure setup](#enterprise-setup) |
 
-**This creates a public, paid app.** Visitors do not sign in. Use public or synthetic data only. The hosted UI gives notice before submission: authorized trace readers can see the current question and validated answer in clear text, including any quoted file details. New installations allow 10 shared attempts per UTC day by default. [Check prerequisites and costs](#deploy-your-own).
+**Two separate deployments.** The regular installer creates an anonymous, metered app. Never send it private data. Enterprise source is included on `main`, but the public installer does not provision libraries or enable Enterprise. Enterprise is a trusted pilot, not a production approval for customer data.
+
+## FDE Enterprise
+
+1. Sign in to your assigned workspace. Under **Knowledge**, review and publish a file or folder for the intended readers. Wait for **Ready**. A library persists across chats; a temporary attachment does not.
+2. In **Ask > Sources**, select a library you can read. Ask *How long does our backup standard require us to retain recovery points? Cite the section.*
+3. Add **Microsoft Learn** and ask *Does the proposed Azure Backup design meet that standard? Show the gaps and diagram the recovery path.* Use one question field. No separate research prompt or topic selection is required in the hosted workspace.
+4. Open the numbered citations and **Source activity** to inspect the evidence, research, synthesis and any citation repair. Follow up with the same sources or export the answer as HTML and diagrams as Draw.io. Downloaded copies are outside library access controls.
+
+| Selected sources | How the answer is produced |
+| --- | --- |
+| No library | The [Hosted Agent](hosted/enterprise.py) receives the question directly. Use public wording only. |
+| Library only | The [gateway](fde/azure_runtime.py) checks source and reader permissions. [Foundry IQ retrieval](fde/foundry_index.py) queries published documents in Azure AI Search. Standalone PNG and JPEG questions use the original images with the private model. No public research runs. |
+| Library + Microsoft Learn | The [private workflow](fde/dialogue.py) constructs a public technical brief for the Hosted Agent, then combines the research with authorized evidence and the original question. The agent has no direct Search or storage access and receives neither the raw private question nor the original files. |
+
+**Where to find the knowledge:** Each published version has an index, knowledge source and knowledge base in Azure AI Search. These are not project-wide connections in Foundry. The gateway checks access again before releasing an answer. Citation validation checks the references, not the truth of every claim. If one private repair cannot validate a report, the gateway withholds it.
+
+**Pilot status, 24 December 2026:** The Azure pilot uses gateway r33, ingestion worker r20 and research agent v10. Four full-image trials used live inference and hosted research through an in-process gateway. The complete signed-in r33 upload-to-answer flow still needs verification. [SharePoint, OneDrive and GitHub](fde/external.py) support approval-scoped snapshots, not automatic access. Live connector sync, [optional graph retrieval](fde/graph_reader.py) and Defender scan delivery remain unverified. Document figures use extracted evidence; full-image analysis applies to standalone PNG/JPEG files.
+
+**Privacy:** When explicit recording is enabled, authorized Application Insights readers can see questions and answers independently of library permissions. For mixed answers the gateway span contains the original turn and the Hosted Agent span contains the public research turn. Keep recording off unless approved. Never submit credentials.
+
+### Enterprise setup
+
+For an offline preview, use Python 3.12 and Node.js 24 in a clean checkout:
+
+```sh
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install packaging -r requirements.txt -r pilot/requirements.txt
+npm ci --ignore-scripts
+FDE_RUN_LIVE=0 FDE_PILOT_LIVE=0 OTEL_SDK_DISABLED=true python -m fde.preview --port 8137
+```
+
+Open [the preview](http://127.0.0.1:8137/), choose **Regular user > Load example libraries**, select **Platform standard**, and ask *What is the Azure Backup retention policy?* Expect 35 days. Select **Archive exception** instead for 90 days. The preview uses simulated identities, SQLite and local examples, not Azure AI Search or live models. Stop with Ctrl+C to discard it.
+
+For **Azure**, plan a new dedicated resource group and review costs, assignments and scanning before provisioning. This is a staged installation, not a one-click production deployment.
+
+1. Prepare single-tenant API and browser registrations with [the Entra helper](infra/entra.py) and [example profile](infra/entra.example.json). Review the proposals, assign the intended roles and bind redirects to the actual HTTPS hostname after provisioning.
+2. Review [the Enterprise stack](infra/enterprise-stack.bicep), [foundation](infra/enterprise.bicep) and [workspace](infra/enterprise-runtime/main.bicep). The sites start disabled. Configure Content Understanding, embeddings and Search, verify reader access and test scan delivery before activation. The default is `defender`; `pilot` skips a scan verdict and is only for trusted synthetic files.
+3. Build and check the role-specific packages below. Publish the gateway and worker separately to their matching sites. Keep the [Enterprise research manifest](enterprise/azure.yaml) separate from the regular agent. Review the [optional model](infra/enterprise-runtime/research-model.bicep) and [research access and monitoring](infra/enterprise-runtime/research.bicep) before enabling `FDE_ENTERPRISE_RESEARCH` on the gateway.
+
+```sh
+mkdir -p .fde
+python -m infra.knowledge_check --local gateway --archive .fde/gateway.zip
+python -m infra.knowledge_check --local worker --archive .fde/worker.zip
+python -m infra.package --agent --enterprise
+python -m infra.package --agent --enterprise --check
+FDE_RUN_LIVE=0 FDE_PILOT_LIVE=0 OTEL_SDK_DISABLED=true python -m unittest discover -s tests
+```
+
+For existing ZIPs, append `--check` to the corresponding build command. These checks do not deploy anything or verify real tenant permissions.
 
 ## Try these questions
 
@@ -27,6 +80,8 @@ Follow up on the first design with *What changes if a central networking team ma
 *Synthetic example. The diagram shows a proposal, not a scan of your subscription.*
 
 ## How it works
+
+The following architecture, attachment limits and installer describe **regular Azure FDE**. For persistent knowledge sources see [FDE Enterprise](#fde-enterprise).
 
 - **Ask normally.** The topic check also chooses depth. Stable explanations can skip research. A reference topology normally gets a practical example, explicit assumptions, configuration, restrictions, cited paths and validation checks without a fixed word target. Reconciling specifications or planning a deployment across domains adds a requirements matrix, dependency checks and up to three review passes by the same model in separate requests. Changing a premise can reopen other decisions. A review is not implementation approval.
 - **Check the evidence.** Standard answers count distinct cited documents, not individual passages. No independent review is normal on this route. Open a citation to compare the answer with the original passage. Inspect public searches and tool activity for that turn.
@@ -107,6 +162,8 @@ Paste up to three public HTTPS Microsoft Learn links directly into a question. F
 The hosted installation enables uploads. The model must support image and PDF inputs. The gateway stores temporary inputs in private Blob Storage and sends Foundry only a job reference and short-lived ticket. It removes inputs and evidence on completion, cancellation or failure. Job records expire after 30 minutes without updates, with a one-hour upper bound; polling does not extend this. An idle cleanup pass and a separate storage lifecycle policy handle abandoned files. Expiration is not an immediate physical deletion guarantee.
 
 ## Deploy your own
+
+**Regular Azure FDE only.** This creates a public, paid app. Visitors do not sign in. Use public or synthetic data only. The hosted UI gives notice before submission: authorized trace readers can see the current question and validated answer in clear text, including any quoted file details. New installations allow 10 shared attempts per UTC day by default. See [Enterprise setup](#enterprise-setup) for the signed-in edition.
 
 Use a **dedicated resource group** in a public Azure region that supports Foundry Hosted Agents, [Content Understanding](https://learn.microsoft.com/azure/ai-services/content-understanding/language-region-support), your [model](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability) and Linux B1. Check [Global Standard quota](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/quota). You need resource deployment and role assignment permissions and permission to publish agents. Sign in to the same tenant with both CLIs.
 

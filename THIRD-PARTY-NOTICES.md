@@ -34,6 +34,8 @@ their license files. Source and notices are available from the linked projects.
 | [Marked 18.4.1](https://github.com/markedjs/marked/tree/v18.4.1) | MIT | `node_modules/marked/LICENSE` |
 | [elkjs 0.12.2](https://github.com/kieler/elkjs) | Eclipse Public License 2.0 | `node_modules/elkjs/LICENSE.md` |
 
+The separate Enterprise gateway also includes [MSAL Browser 4.30.0](https://github.com/AzureAD/microsoft-authentication-library-for-js/tree/dev/lib/msal-browser) under the MIT license, with its notice at `node_modules/@azure/msal-browser/LICENSE`.
+
 ## Fluent UI System Icons
 
 Selected controls and documentation graphics use [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons)

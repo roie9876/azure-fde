@@ -14,8 +14,22 @@ USAGE = Path('/home/data/azure-fde/usage')
 _browser = ContextVar('public_fde_browser', default=False)
 
 
+def public_profile():
+    return (os.getenv('FDE_ENABLE_KNOWLEDGE', '0') == '0'
+            and os.getenv('FDE_AUTH_MODE', 'local') in ('local', 'public', 'foundry-pilot'))
+
+
+def require_public_profile():
+    if not public_profile():
+        raise RuntimeError('Knowledge requires a separate enterprise installation.')
+
+
+def trace_public_turns():
+    return public_profile() and os.getenv('FDE_TRACE_PUBLIC_TURNS') == '1'
+
+
 def enabled():
-    return (os.getenv('FDE_AUTH_MODE') == 'public' and os.getenv('FDE_MANAGED_IDENTITY') == '1'
+    return (public_profile() and os.getenv('FDE_AUTH_MODE') == 'public' and os.getenv('FDE_MANAGED_IDENTITY') == '1'
             and os.getenv('FDE_RUN_LIVE') == '1' and os.getenv('OTEL_SDK_DISABLED') == 'true'
             and os.getenv('FDE_SCOPES') == 'chat' and bool(os.getenv('WEBSITE_HOSTNAME')))
 

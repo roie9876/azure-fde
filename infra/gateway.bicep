@@ -11,6 +11,10 @@ param agentPrincipalId string
 @description('Switch the web app only after the new agent and its permissions are ready.')
 param activate bool = false
 
+var publicPrincipal = !contains(config, 'enableKnowledge') || config.?enableKnowledge == false
+  ? agentPrincipalId
+  : fail('The public gateway cannot bind an enterprise foundation.')
+
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = {
   name: config.identity
 }
@@ -33,20 +37,20 @@ resource destination 'Microsoft.KeyVault/vaults/secrets@2025-05-01' existing = {
 }
 
 resource readJobs 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(jobs.id, agentPrincipalId, 'read-jobs')
+  name: guid(jobs.id, publicPrincipal, 'read-jobs')
   scope: jobs
   properties: {
-    principalId: agentPrincipalId
+    principalId: publicPrincipal
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1')
   }
 }
 
 resource readMonitor 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(destination.id, agentPrincipalId, 'read-monitor')
+  name: guid(destination.id, publicPrincipal, 'read-monitor')
   scope: destination
   properties: {
-    principalId: agentPrincipalId
+    principalId: publicPrincipal
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')
   }
@@ -59,7 +63,7 @@ module grants './modules/role-assignments.bicep' = {
     modelAccount: config.account
     projectName: config.project
     monitorName: config.monitor
-    agentPrincipalId: agentPrincipalId
+    agentPrincipalId: publicPrincipal
     webPrincipalId: identity.properties.principalId
   }
 }

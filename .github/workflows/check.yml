@@ -8,6 +8,10 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
+    env:
+      FDE_RUN_LIVE: '0'
+      FDE_PILOT_LIVE: '0'
+      OTEL_SDK_DISABLED: 'true'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -21,6 +25,7 @@ jobs:
       - run: python -m pip install packaging -r requirements.txt -r pilot/requirements.txt
       - run: npm ci --ignore-scripts
       - run: python -B infra/package.py --agent
+      - run: python -B infra/package.py --agent --enterprise
       - run: python -m unittest discover -s tests -v
       - run: python infra/package.py --check infra/fde.zip
       - name: Check Bicep templates
@@ -28,4 +33,7 @@ jobs:
           az bicep install --version v0.44.1
           az bicep build --file infra/azuredeploy.bicep
           az bicep build --file infra/gateway.bicep --stdout >/dev/null
+          az bicep build --file infra/enterprise-stack.bicep --stdout >/dev/null
+          az bicep build --file infra/enterprise-runtime/research.bicep --stdout >/dev/null
+          az bicep build --file infra/enterprise-runtime/research-model.bicep --stdout >/dev/null
           git diff --exit-code -- infra/azuredeploy.json

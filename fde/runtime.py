@@ -6,6 +6,22 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+FOUNDRY_SCOPE = "https://ai.azure.com/.default"
+SCOPE_MESSAGE = ('I can only help with questions about Azure or Microsoft. '
+                 'Which Azure service or Microsoft product is your question about?')
+RESEARCH_PHASES = {
+    'scope': 'Checking topic', 'quick': 'Preparing a short answer', 'standard': 'Checking the decision',
+    'design': 'Planning the architecture', 'lead': 'Considering the question', 'plan_design': 'Planning decisions',
+    'load_skill': 'Reading design guidance', 'intake': 'Reconciling requirements',
+    'evidence': 'Checking service constraints', 'decisions': 'Working through dependencies',
+    'audit': 'Reviewing the design', 'synthesis': 'Preparing the design report',
+    'diagram': 'Checking the architecture diagram', 'start_design': 'Expanding the design review',
+    'tools': 'Consulting sources', 'validation': 'Checking the answer', 'search_docs': 'Finding Microsoft Learn guides',
+    'read_doc': 'Reading Microsoft Learn', 'writing': 'Writing the response', 'throttled': 'Waiting for model capacity',
+    'list_skills': 'Selecting guidance', 'consult_learn': 'Consulting Microsoft Learn',
+    'read_official': 'Reading sources', 'search_official': 'Finding sources', 'find_meters': 'Finding price meters',
+    'retail_price': 'Checking prices', 'review_design': 'Validating the answer', 'reviewer': 'Reviewing the evidence',
+}
 
 
 def now() -> str:

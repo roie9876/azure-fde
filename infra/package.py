@@ -71,13 +71,15 @@ def requirements():
     return ''.join(selected[name] + '\n' for name in sorted(PYTHON)).encode()
 
 
-def stage_agent(*, check=False):
-    destination = ROOT / 'pilot/.fde/worker'
+def stage_agent(*, check=False, enterprise=False):
+    destination = ROOT / ('enterprise/.fde/worker' if enterprise else 'pilot/.fde/worker')
     if destination.resolve() != destination:
         raise ValueError('Expected an isolated agent staging directory.')
     files = {name: source(name).read_bytes() for name in shared_files()}
     files['pilot/documents.py'] = source('pilot/documents.py').read_bytes()
-    files['main.py'] = source('hosted/worker.py').read_bytes()
+    if enterprise:
+        files['fde/turn_trace.py'] = source('fde/turn_trace.py').read_bytes()
+    files['main.py'] = source('hosted/enterprise.py' if enterprise else 'hosted/worker.py').read_bytes()
     files['requirements.txt'] = requirements() + source('pilot/requirements.txt').read_bytes()
     files['.agentignore'] = b'.venv/\n__pycache__/\n.env*\n.azure/\n.git/\n*.log\n'
     for item in destination.rglob('*'):
@@ -110,7 +112,10 @@ def inputs():
 
 
 def build(destination, *, check=False):
-    files = dict(inputs())
+    checked_zip(destination, dict(inputs()), check=check)
+
+
+def checked_zip(destination, files, *, check):
     if not check:
         with ZipFile(destination, 'x') as bundle:
             for name, content in files.items():
@@ -132,11 +137,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path, nargs='?', help='Path to the deployment ZIP')
     parser.add_argument('--agent', action='store_true', help='Stage the Python agent instead of building a web ZIP')
+    parser.add_argument('--enterprise', action='store_true', help='Stage only the Enterprise public research agent')
     parser.add_argument('--check', action='store_true', help='Verify an existing package against the runtime inputs')
     args = parser.parse_args()
-    if args.agent == bool(args.destination):
+    if args.agent == bool(args.destination) or args.enterprise and not args.agent:
         parser.error('Specify either --agent or a web ZIP destination.')
     if args.agent:
-        stage_agent(check=args.check)
+        stage_agent(check=args.check, enterprise=args.enterprise)
     else:
         build(args.destination, check=args.check)

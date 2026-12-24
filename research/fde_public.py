@@ -109,7 +109,11 @@ def permitted():
 def hosted_worker():
     return (os.getenv('FDE_AUTH_MODE') == 'foundry-pilot' and os.getenv('FDE_MANAGED_IDENTITY') == '1'
             and os.getenv('FDE_PILOT_LIVE') == '1' and os.getenv('FDE_SCOPES') == 'chat'
-            and os.getenv('FOUNDRY_AGENT_NAME') == 'fde-background-pilot' and bool(os.getenv('FOUNDRY_AGENT_ID'))
+            and (os.getenv('FOUNDRY_AGENT_NAME') == 'fde-background-pilot' or (
+                os.getenv('FOUNDRY_AGENT_NAME') == 'fde-enterprise-research' and os.getenv('FDE_ENABLE_KNOWLEDGE') == '0'
+                and os.getenv('FDE_TRACE_PUBLIC_TURNS') == '0' and os.getenv('FDE_PILOT_ATTACHMENTS') == '0'
+                and os.getenv('FDE_TRACE_METADATA') == '1'
+                and os.getenv('OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT') == 'false')) and bool(os.getenv('FOUNDRY_AGENT_ID'))
             and not os.getenv('WEBSITE_HOSTNAME') and not os.getenv('CONTAINER_APP_NAME'))
 
 
