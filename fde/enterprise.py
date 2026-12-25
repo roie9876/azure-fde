@@ -17,7 +17,7 @@ from pydantic import Field, UUID4
 
 from . import dialogue, ingestion
 from .azure_catalog import ScanCheck
-from .external import DismissLocation, LocationLookup, LocationRequest, RegisterLocation, SiteLookup
+from .external import MAX_REPO_FILES, DismissLocation, LocationLookup, LocationRequest, PersonalRepository, RegisterLocation, SiteLookup
 from .gateway import Input, browser_app
 from .graph_checks import Digest
 from .identity import EnterpriseEntra, check_access, current_user, permissions, require_action
@@ -26,7 +26,7 @@ from .onboarding import Authorization, ConnectorPolicy, SourceCatalog, SourceCom
 from .runtime import ROOT, public_question
 
 
-FilePosition = Annotated[int, Path(ge=0, lt=ingestion.MAX_FOLDER_FILES)]
+FilePosition = Annotated[int, Path(ge=0, lt=MAX_REPO_FILES)]
 
 
 class LocationDraft(Authorization):
@@ -153,7 +153,11 @@ def workspace_routes(auth, library, chat, lifespan, *, scan=None, analyzer=None,
         if len(request.headers.getlist("authorization")) > 1:
             return JSONResponse({"detail": "Invalid enterprise request."}, status_code=400)
         try:
-            return await call_next(request)
+            response = await call_next(request)
+            if azure and request.url.path == '/' and 'Content-Security-Policy' in response.headers:
+                response.headers['Content-Security-Policy'] = response.headers['Content-Security-Policy'].replace(
+                    "connect-src 'self' ", "connect-src 'self' https://raw.githubusercontent.com https://api.github.com ")
+            return response
         except Exception:
             if not azure:
                 raise
@@ -238,6 +242,10 @@ def workspace_routes(auth, library, chat, lifespan, *, scan=None, analyzer=None,
                 raise HTTPException(503, 'Search service statistics unavailable.') from None
             check_access()
             return report
+
+        @app.post('/api/knowledge/github/snapshots', status_code=201)
+        def import_repository(data: PersonalRepository):
+            return catalog.import_repository(data)
 
         @app.get('/api/knowledge/locations')
         def provider_locations():

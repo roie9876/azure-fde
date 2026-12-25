@@ -3890,7 +3890,7 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         for value in ('owner-assertion', 'first-exchange', 'fresh-exchange', 'one-time-download', directory):
             self.assertNotIn(value, str(self.state))
 
-    async def published_repository(self):
+    async def published_repository(self, files=None, *, root=False, expected_status='Ready'):
         import httpx
         from fde.enterprise import LocationDraft
         from fde.external import ConnectorTrust, ExternalSources, LocationRequest, RegisterLocation, RepositoryLookup
@@ -3900,10 +3900,12 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         readers = {publisher:11, reader:12}
         access = dict(contents='read', metadata='read')
         permissions = {11:'write', 12:'read'}
-        content = b'param region string\nvar retentionDays = 35\n'
+        files = files or {'Backup #1.bicep': b'param region string\nvar retentionDays = 35\n'}
+        blobs = {hashlib.sha1(f'blob {len(data)}\0'.encode()+data).hexdigest(): (path, data) for path, data in files.items()}
         repository = 'example/operations'
         base = '/repos/'+repository
-        commit, tree, blob = 'a'*40, 'b'*40, '0c39d4f7716fba29dd526f6540a07ed612ae1e3e'
+        branch = 'release/current' if root else 'main'
+        commit, tree = 'a'*40, 'b'*40
         requests = []
 
         def transport(request):
@@ -3921,9 +3923,15 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
                                       repositories=[dict(id=9, full_name=repository)], repository_selection='selected'))
             self.assertEqual(request.headers['authorization'], 'Bearer synthetic-reader-only')
             if route == '/graphql':
-                self.assertEqual(json.loads(request.content)['variables'],
-                                 dict(owner='example', name='operations', ref='refs/heads/main', expression=commit+':infra/docs'))
-                target = dict(databaseId=9, ref=dict(target=dict(__typename='Commit', oid=commit)), object=dict(__typename='Tree', oid=tree))
+                variables = dict(owner='example', name='operations', ref='refs/heads/'+branch)
+                target = dict(databaseId=9, ref=dict(target=dict(__typename='Commit', oid=commit)))
+                if root:
+                    self.assertIn('... on Commit { tree', json.loads(request.content)['query'])
+                    target['ref']['target']['tree'] = dict(__typename='Tree', oid=tree)
+                else:
+                    variables['expression'] = commit+':infra/docs'
+                    target['object'] = dict(__typename='Tree', oid=tree)
+                self.assertEqual(json.loads(request.content)['variables'], variables)
                 return httpx.Response(200, json=dict(data=dict(repository=target)))
             self.assertEqual(request.method, 'GET')
             for number, permission in permissions.items():
@@ -3932,14 +3940,14 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
                 if route == f'{base}/collaborators/member{number}/permission':
                     return httpx.Response(200, json=dict(user=dict(id=number), permission=permission))
             if route == base:
-                return httpx.Response(200, json=dict(id=9))
-            if route == base+'/git/ref/heads/main':
-                return httpx.Response(200, json=dict(ref='refs/heads/main', object=dict(type='commit', sha=commit)))
+                return httpx.Response(200, json=dict(id=9, default_branch=branch))
+            if route == base+'/git/ref/heads/'+branch:
+                return httpx.Response(200, json=dict(ref='refs/heads/'+branch, object=dict(type='commit', sha=commit)))
             if route == base+'/git/trees/'+tree:
-                node = dict(type='blob', mode='100644', path='Backup #1.bicep', sha=blob, size=len(content))
-                return httpx.Response(200, json=dict(sha=tree, truncated=False, tree=[node]))
-            self.assertEqual(route, base+'/git/blobs/'+blob)
-            return httpx.Response(200, content=content)
+                nodes = [dict(type='blob', mode='100644', path=path, sha=blob, size=len(data))
+                         for blob, (path, data) in blobs.items()]
+                return httpx.Response(200, json=dict(sha=tree, truncated=False, tree=nodes))
+            return httpx.Response(200, content=blobs[route.removeprefix(base+'/git/blobs/')][1])
 
         client = self.enterContext(httpx.Client(transport=httpx.MockTransport(transport)))
         self.enterContext(patch.dict(os.environ, FDE_GITHUB_APP_ID='42'))
@@ -3947,8 +3955,10 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         self.catalog.connectors = ExternalSources(self.auth, {}, trust=trust, client=client, github_assertion=lambda:'test-app')
         library, worker = self.pipeline()
         self.as_user(self.manager)
-        lookup = RepositoryLookup(provider='github', repository=repository, branch='main', folder='infra/docs', reviewed=True)
+        lookup = (RepositoryLookup(provider='github', repository='https://github.com/'+repository+'.git', folder='/', reviewed=True)
+              if root else RepositoryLookup(provider='github', repository=repository, branch='main', folder='infra/docs', reviewed=True))
         check = self.catalog.resolve_location(lookup)
+        self.assertEqual(check['target']['branch'], branch)
         self.catalog.request_location(LocationRequest(lookup=lookup, title='Operations code', snapshot=check['snapshot'], reviewed=True))
         self.as_user(self.admin)
         pending, = self.catalog.listing()['location_requests']
@@ -3962,7 +3972,8 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         approved, = self.catalog.listing()['approved_locations']
         draft = LocationDraft(provider='github', authorize_sample=False, snapshot=approved['snapshot'])
         key = self.catalog.authorize(draft, location=approved['name'])['id']
-        self.assertEqual(self.catalog.check_location(key, 1, approved['name']), dict(files=1, size=len(content)))
+        self.assertEqual(self.catalog.check_location(key, 1, approved['name']),
+                 dict(files=len(files), size=sum(map(len, files.values()))))
         self.catalog.save(key, SourceEdit(revision=1, name='Operations code', scope=approved['name'], audience='group',
                                           group_id='platform', refresh='manual'))
         self.catalog.change(key, 'submit', SourceCommand(revision=2, reviewed=True))
@@ -3973,15 +3984,289 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manifest['commit'], commit)
         self.assertFalse(self.copies or self.queue or any('/git/blobs/' in route for route in requests))
         self.catalog.sync(key, SourceCommand(revision=4, reviewed=True, snapshot=manifest['snapshot']))
-        self.assertTrue(self.scan(key))
+        for position in range(len(files)):
+            self.assertTrue(self.scan(key, position))
         await library.publish(key, SourceCommand(revision=self.state['sources'][key]['revision'], reviewed=True))
         await worker.process(self.queue.pop())
         await library.maintain()
-        self.assertEqual(self.state['sources'][key]['status'], 'Ready')
-        self.assertEqual(requests.count(base+'/git/blobs/'+blob), 1)
+        self.assertEqual(self.state['sources'][key]['status'], expected_status)
+        self.assertEqual(self.catalog.listing()['sources'][0]['commit'], commit)
+        for blob in blobs:
+            self.assertEqual(requests.count(base+'/git/blobs/'+blob), 1)
         self.assertNotIn('synthetic-reader-only', str(self.state))
         self.as_user(self.member)
         return library, key, permissions, requests
+
+    async def test_github_large_repository_keeps_one_library(self):
+        from fde.external import MAX_REPO_FILES, PersonalRepository
+
+        files = {f'docs/guide-{number:03}.md': f'Guide for sample {number}'.encode() for number in range(131)}
+        library, key, _, _ = await self.published_repository(files, root=True)
+        self.assertEqual(len(library.index.records), len(files))
+        last = library.index.records[-1]
+        self.assertEqual(last['position'], 130)
+        library.index.retrieve = AsyncMock(return_value=[last['id']])
+        revision = self.state['sources'][key]['revision']
+        result = await library.search_knowledge(self.member, {key:revision}, 'sample 130')
+        self.assertEqual(result['citations'][0]['path'], 'docs/guide-130.md')
+        self.assertEqual(library.original(self.member, key, revision, 130)[1], files['docs/guide-130.md'])
+        manifest = [dict(path=f'guide-{number}.md', size=12, digest='a'*64, blob='b'*40) for number in range(MAX_REPO_FILES+1)]
+        data = dict(repository='example/demo', branch='main', folder='/', commit='a'*40, synthetic=True, reviewed=True)
+        self.assertEqual(len(PersonalRepository(**data, files=manifest[:131]).files), 131)
+        with self.assertRaises(ValueError):
+            PersonalRepository(**data, files=manifest)
+        with self.assertRaises(ValueError):
+            PersonalRepository(**data, files=[dict(item, size=ingestion.MAX_UPLOAD_BYTES) for item in manifest[:9]])
+
+    async def test_github_retries_only_throttled_image(self):
+        from fde import indexing
+
+        calls = []
+        extract = indexing.extract
+
+        async def limited(analyzer, scope, entry, **kwargs):
+            calls.append(entry['position'])
+            if entry['position'] == 1 and calls.count(1) == 1:
+                raise ingestion.AnalysisThrottled({'Retry-After':'35'})
+            return await extract(analyzer, scope, entry, **kwargs)
+
+        with patch.object(indexing, 'extract', side_effect=limited), patch('fde.azure_library.asyncio.sleep') as delay:
+            await self.published_repository({'first.png':PNG, 'second.png':PNG+b'2'})
+        self.assertEqual(calls, [0, 1, 1])
+        delay.assert_awaited_once_with(35)
+
+    async def test_github_image_throttle_limit_reports_affected_position(self):
+        from fde import indexing
+
+        with patch.object(indexing, 'extract', side_effect=ingestion.AnalysisThrottled({})) as analysis, patch('fde.azure_library.asyncio.sleep') as delay:
+            library, key, _, _ = await self.published_repository({'README.md':b'Sample', 'screen.png':PNG}, expected_status='Processing failed')
+        self.assertEqual(analysis.await_count, 3)
+        self.assertEqual([call.args[0] for call in delay.await_args_list], [20, 40])
+        self.as_user(self.manager)
+        source, = self.catalog.listing()['sources']
+        self.assertEqual(source['failed_position'], 1)
+        self.assertEqual(source['files'][1]['reason'], 'analysis_throttled')
+        self.assertIsNone(source['files'][0]['reason'])
+        self.assertFalse(source['searchable'])
+        library.index.write_documents.assert_not_awaited()
+
+    async def test_github_serializes_image_analysis(self):
+        from fde import indexing
+
+        running = peak = 0
+        extract = indexing.extract
+
+        async def measured(*args, **kwargs):
+            nonlocal running, peak
+            running += 1
+            peak = max(peak, running)
+            try:
+                await asyncio.sleep(0)
+                return await extract(*args, **kwargs)
+            finally:
+                running -= 1
+
+        with patch.object(indexing, 'extract', side_effect=measured) as analysis:
+            library, _, _, _ = await self.published_repository({f'image-{number}.png': PNG+bytes([number]) for number in range(4)})
+        self.assertEqual(peak, 1)
+        self.assertEqual(analysis.await_count, 4)
+        self.assertEqual([item['position'] for item in library.index.records], list(range(4)))
+
+    async def test_github_mixed_repository(self):
+        from fde.external import repository_file
+
+        for name in ['main.bicepparam', 'app.csproj', 'Program.cs', 'Dockerfile', 'deploy.ps1', 'private-network.md',
+                     'deployment/azuredeploy.json', 'config.toml', 'data.jsonl', 'docs/private-link.png']:
+            self.assertTrue(repository_file(name), name)
+        for name in ['private.key', 'private_key.json', 'private/config.json', 'secrets.yml', '.env', '.git/config',
+                     'src/node_modules/app.js', 'bin/app.cs', 'src/build/foo.py', 'lib.min.js', 'test.exe']:
+            self.assertFalse(repository_file(name), name)
+        files = {'deploy.sh': b'echo deployment', 'private-endpoint-and-dns.bicep': b'param endpoint string',
+                 'docs/network.png': PNG, 'docs/network.drawio': b'<mxGraphModel><root><mxCell id="1" value="Network"/></root></mxGraphModel>'}
+        library, key, _, _ = await self.published_repository(files)
+        result = await library.search_knowledge(self.member, {key:self.state['sources'][key]['revision']}, 'network')
+        citations = {item['path'].split('/')[-1]:item for item in result['citations']}
+        self.assertEqual(citations['network.drawio']['text'], 'Network')
+        self.assertIn('Draw.io page 1', citations['network.drawio']['location'])
+        self.assertTrue(citations['network.png']['url'].endswith('/docs/network.png'))
+        self.assertEqual(citations['network.png']['analyzer'], 'prebuilt-documentSearch')
+        self.assertTrue(citations['deploy.sh']['url'].endswith('#L1-L1'))
+
+    def test_repository_drawio_pages_and_bounds(self):
+        import base64
+        import zlib
+        from urllib.parse import quote
+        from fde.repo_graph import diagram_pages
+
+        model = ('<mxGraphModel><root><mxCell id="a" value="Web"/><object id="b" label="Database">'
+                 '<mxCell vertex="1"/></object><mxCell edge="1" source="a" target="b" value="SQL"/></root></mxGraphModel>')
+        encoded = base64.b64encode(zlib.compress(quote(model).encode(), wbits=-15)).decode()
+        pages = diagram_pages(f'<mxfile><diagram>{model}</diagram><diagram>{encoded}</diagram></mxfile>'.encode())
+        self.assertEqual([page['page'] for page in pages], [1, 2])
+        self.assertEqual(pages[0]['text'], pages[1]['text'])
+        self.assertIn('Web -> Database: SQL', pages[0]['text'])
+        bomb = base64.b64encode(zlib.compress(b'x'*5000000, wbits=-15))
+        for data in (b'<!DOCTYPE bad><mxfile/>', b'<mxfile><diagram>'+bomb+b'</diagram></mxfile>', b'not XML'):
+            with self.assertRaises(ingestion.IngestionError):
+                diagram_pages(data)
+
+    async def test_signed_personal_github_import(self):
+        import httpx
+        from fde import dialogue, enterprise
+
+        auth, headers = self.signed_workspace()
+        reader = headers(self.member, auth.USER)
+        library, _ = self.pipeline()
+        chat = dialogue.Dialogue(library, model=AsyncMock(), learn=AsyncMock(), collections=self.catalog)
+        self.addAsyncCleanup(chat.close)
+        app = enterprise.workspace_routes(auth, library, chat, None, azure=True)
+        content = b'def example(): return 1\n'
+        item = dict(path='app.py', size=len(content), digest=hashlib.sha256(content).hexdigest(),
+                    blob=hashlib.sha1(f'blob {len(content)}\0'.encode()+content).hexdigest())
+        files = [item]+[dict(item, path=f'docs/sample-{index}.md') for index in range(129)]
+        data = dict(repository='sample/app', branch='main', folder='/', commit='b'*40, files=files, reviewed=True, synthetic=True)
+        endpoint = '/api/knowledge/github/snapshots'
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://api.example',
+                                     headers={'X-FDE':'workspace'}) as client:
+            home = await client.get('/')
+            self.assertIn("connect-src 'self' https://raw.githubusercontent.com https://api.github.com https://login.microsoftonline.com", home.headers['content-security-policy'])
+            self.assertEqual((await client.post(endpoint, json=data)).status_code, 401)
+            self.state['policy']['personal_sources'] = True
+            self.assertEqual((await client.post(endpoint, headers=reader, json=dict(data, token='not-accepted'))).status_code, 422)
+            source = (await client.post(endpoint, headers=reader, json=data)).raise_for_status().json()
+            self.assertEqual(len(source['files']), 130)
+            upload = f"/api/knowledge/sources/{source['id']}/files/0?revision={source['revision']}"
+            binary = {'Content-Type':'application/octet-stream'}
+            other = headers(self.other, auth.USER)
+            self.assertNotEqual((await client.put(upload, headers={**other, **binary}, content=content)).status_code, 200)
+            self.assertFalse(self.copies)
+            uploaded = (await client.put(upload, headers={**reader, **binary}, content=content)).raise_for_status().json()
+        self.assertEqual(uploaded['status'], 'Awaiting upload')
+        self.assertEqual(uploaded['files'][0]['state'], 'Quarantined')
+
+    async def test_personal_github_snapshot_without_installation(self):
+        from fastapi import HTTPException
+        from fde.external import PersonalRepository
+        from fde.onboarding import SourceCommand
+
+        library, worker = self.pipeline()
+        self.as_user(self.member)
+        self.catalog.connectors = None
+        contents = {'api.py': b'from storage import persist\n\ndef save():\n    return persist()\n',
+                    'storage.py': b'def persist():\n    return 42\n'}
+        files = [dict(path=name, size=len(data), digest=hashlib.sha256(data).hexdigest(),
+                      blob=hashlib.sha1(f'blob {len(data)}\0'.encode()+data).hexdigest()) for name, data in contents.items()]
+        data = dict(repository='example/demo', branch='main', folder='/', commit='a'*40,
+                    reviewed=True, synthetic=True, files=files)
+        request = PersonalRepository(**data)
+        for change in (dict(audience='group'), dict(folder='other'), dict(files=[dict(files[0], path='../app.py')]),
+                       dict(files=[dict(files[0], path='secrets.py')]), dict(files=files*2), dict(reviewed=False)):
+            with self.assertRaises(ValueError):
+                PersonalRepository(**{**data, **change})
+        self.state['policy']['personal_sources'] = False
+        with self.assertRaises(HTTPException):
+            self.catalog.import_repository(request)
+        self.state['policy']['personal_sources'] = True
+        source = self.catalog.import_repository(request)
+        key = source['id']
+        self.assertEqual(source['audience'], 'personal')
+        with self.assertRaises(HTTPException):
+            self.catalog.change(key, 'revise', SourceCommand(revision=source['revision']))
+        for position, content in enumerate(contents.values()):
+            self.assertEqual(self.catalog.upload_size(key, source['revision'], position), len(content))
+            source = self.catalog.quarantine(key, source['revision'], position, content)
+        for position in range(len(files)):
+            self.assertTrue(self.scan(key, position))
+        await library.publish(key, SourceCommand(revision=self.state['sources'][key]['revision'], reviewed=True))
+        await worker.process(self.queue.pop())
+        await library.maintain()
+        ready, = self.catalog.listing()['sources']
+        self.assertTrue(ready['searchable'])
+        self.assertEqual(ready['commit'], request.commit)
+        library.index.retrieve = AsyncMock(return_value=[library.index.records[0]['id']])
+        result = await library.search_knowledge(self.member, {key:ready['revision']}, 'What does save return?')
+        self.assertEqual(result['citations'][1]['retrieval'], 'graphify')
+        self.assertEqual(result['citations'][1]['path'], 'storage.py')
+        self.assertFalse(library.choices(self.other))
+        self.state['policy']['personal_sources'] = False
+        self.assertFalse(library.choices(self.member))
+
+    async def test_github_root_accepts_url_and_pins_default_branch(self):
+        from fde.external import RepositoryLookup
+
+        for invalid in ('https://other.example/org/repo', 'https://github.com/org/repo/tree/main',
+                        'https://github.com/org/repo?extra', 'https://github.com/org/repo#readme'):
+            with self.assertRaises(ValueError):
+                RepositoryLookup(provider='github', repository=invalid, folder='/', reviewed=True)
+        with self.assertRaises(ValueError):
+            RepositoryLookup(provider='github', repository='org/app', folder='', reviewed=True)
+        library, key, _, _ = await self.published_repository({'README.md':b'Usage notes', 'src/app.py':b'def run(): return 5'}, root=True)
+        result = await library.search_knowledge(self.member, {key:self.state['sources'][key]['revision']}, 'run')
+        self.assertEqual({item['url'] for item in result['citations']},
+                         {'https://github.com/example/operations/blob/'+'a'*40+'/'+path+'#L1-L1' for path in ('README.md', 'src/app.py')})
+
+    async def test_graphify_expands_github_chat_with_authorized_original_lines(self):
+        from fastapi import HTTPException
+        from fde import dialogue
+
+        files = {'api.py': b'from storage import persist\n\ndef save():\n    return persist()\n',
+                 'storage.py': b'def persist():\n    return 42\n'}
+        library, key, permissions, _ = await self.published_repository(files)
+        caller, definition = library.index.records
+        library.index.retrieve = AsyncMock(return_value=[caller['id']])
+        model = AsyncMock()
+        model.generate.return_value = dialogue.GroundedAnswer(claims=[
+            dialogue.Claim(text='The storage function returns 42.', citation=2, quote='return 42')]), 5
+        chat = dialogue.Dialogue(library, model=model, learn=AsyncMock(), collections=self.catalog)
+        self.addAsyncCleanup(chat.close)
+        selection = {key:self.state['sources'][key]['revision']}
+        question = dialogue.Ask(question='What does save return through persist?', sources=selection)
+        turn = (await chat.submit(self.member, question))['id']
+        await chat.turns[turn].task
+        answer = await chat.read(self.member, turn)
+        self.assertEqual(answer['cited'], [key])
+        citation = next(item for item in answer['citations'] if item['path'].endswith('storage.py'))
+        self.assertEqual(citation['retrieval'], 'graphify')
+        self.assertEqual(citation['url'], 'https://github.com/example/operations/blob/'+'a'*40+'/infra/docs/storage.py#L1-L2')
+        self.assertIn('return 42', model.generate.await_args.args[1])
+        self.assertNotIn('github.com', model.generate.await_args.args[1])
+        self.assertNotIn('graphify', str(library.index.records))
+        library.index.retrieve.return_value = [definition['id']]
+        reverse = await library.search_knowledge(self.member, selection, 'Who calls persist?')
+        self.assertEqual(reverse['citations'][1]['text'], caller['content'])
+        permissions[12] = 'none'
+        with self.assertRaises(HTTPException):
+            await chat.read(self.member, turn)
+        with self.assertRaises(HTTPException):
+            await library.search_knowledge(self.member, selection, 'Who calls persist?')
+        self.assertEqual(library.index.retrieve.await_count, 2)
+
+    async def test_graphify_unavailable_preserves_original_repository_search(self):
+        from fde import repo_graph
+
+        with patch.object(repo_graph, 'extract', side_effect=TimeoutError) as extract:
+            library, key, _, _ = await self.published_repository({'app.py': b'def region():\n    return "east"\n',
+                                                                'main.bicep': b'param region string\n'})
+        extract.assert_called_once_with({'infra/docs/app.py': 'def region():\n    return "east"\n'})
+        result = await library.search_knowledge(self.member, {key:self.state['sources'][key]['revision']}, 'region')
+        self.assertEqual(len(result['citations']), 2)
+        self.assertTrue(all('retrieval' not in item for item in result['citations']))
+
+    def test_graphify_limits_expansion_and_rejects_foreign_passages(self):
+        from fde import repo_graph
+
+        records = set('abcdefgh')
+        hits = list('abcde')
+        graph = dict(links=[('INFERRED', 0, 'a', 'f'), ('EXTRACTED', 0, 'a', 'g'),
+                            ('EXTRACTED', 0, 'h', 'b'), ('EXTRACTED', 1, 'a', 'g')])
+        self.assertEqual(repo_graph.expand(graph, hits, records), (list('abcgh'), {'g', 'h'}))
+        self.assertEqual(repo_graph.expand(graph, [], records), ([], set()))
+        graph['links'].append(('EXTRACTED', 0, 'a', 'other-snapshot'))
+        with self.assertRaisesRegex(ingestion.IngestionError, 'unverified_reference'):
+            repo_graph.expand(graph, hits, records)
+        for invalid in ('../app.py', '/app.py', '.git/app.py', 'src/../app.py', 'config.env'):
+            with self.assertRaisesRegex(ValueError, 'invalid_graph_path'):
+                repo_graph.extract({invalid:'pass'})
 
     async def test_github_approval_to_cited_answer_and_repo_permission_loss(self):
         from fastapi import HTTPException
@@ -5673,6 +5958,32 @@ class LibraryAnalysis(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn('Last row', repr(result))
                 self.assertNotIn(path, repr(result))
 
+    async def test_png_analysis_repairs_only_metadata_preserving_original_digest(self):
+        import struct
+        import zlib
+
+        def chunk(kind, data):
+            return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+
+        header = PNG[:8] + chunk(b'IHDR', struct.pack('>IIBBBBB', 50, 50, 8, 2, 0, 0, 0))
+        metadata = chunk(b'zTXt', b'note\0\0' + zlib.compress(b'Sample'))
+        prefix = header + metadata[:-1] + bytes([metadata[-1] ^ 1])
+        rows = bytes(151 * 50)
+        pixels = chunk(b'IDAT', zlib.compress(rows))
+        end = chunk(b'IEND', b'')
+        damaged = prefix + pixels + end[:4]
+        self.result([dict(kind='document', markdown='Recovered diagram')])
+        result = await self.library.analyze('diagram.png', damaged)
+        self.scan.assert_awaited_once_with(damaged)
+        self.assertEqual(result.digest, hashlib.sha256(damaged).hexdigest())
+        self.assertEqual(self.client.begin_analyze_binary.await_args.args[1], header + pixels + end)
+        for original in (header + metadata + pixels + end, damaged[:-6], prefix + pixels + b'junk',
+                 prefix + pixels[:-1] + bytes([pixels[-1] ^ 1]) + end[:4],
+                         prefix + chunk(b'IDAT', zlib.compress(rows[:-1])) + end[:4],
+                         prefix + chunk(b'IDAT', zlib.compress(b'\x05' + rows[1:])) + end[:4],
+                         prefix + chunk(b'IDAT', zlib.compress(rows * 2)) + end[:4]):
+            self.assertIs(ingestion.png_analysis_copy(original), original)
+
     async def test_photo_summary_does_not_require_ocr(self):
         contents = [dict(kind='document', fields={'Summary': dict(type='string', valueString='Test photo')})]
         self.result(contents, analyzerId='prebuilt-imageSearch')
@@ -5736,6 +6047,20 @@ class LibraryAnalysis(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ingestion.IngestionError) as failed:
                 await self.library.analyze('portal.png', PNG)
             self.assertNotIn('private detail', str(failed.exception))
+
+    async def test_content_understanding_failure_codes(self):
+        for status, body, expected in [
+            (200, {'status':'Failed', 'error':{'code':'InternalServerError', 'innererror':{'code':'RateLimitExceeded'}}}, 'analysis_throttled'),
+            (429, {}, 'analysis_poll_throttled'), (400, {}, 'analysis_rejected'), (503, {}, 'analysis_unavailable'),
+            (200, {'status':'Failed', 'error':{'message':'private text 429'}}, 'analysis_failed')]:
+            failure = HttpResponseError('private detail')
+            failure.status_code = status
+            failure.response = SimpleNamespace(headers={'Retry-After':'30'}, json=lambda:body)
+            self.client.begin_analyze_binary.return_value.result.side_effect = failure
+            with self.assertRaisesRegex(ingestion.IngestionError, '^'+expected+'$') as raised:
+                await self.library.analyze('portal.png', PNG)
+            self.assertEqual(isinstance(raised.exception, ingestion.AnalysisThrottled), expected == 'analysis_throttled')
+        self.assertEqual(self.client.begin_analyze_binary.await_count, 5)
 
     async def test_provider_errors_do_not_leak_or_retry(self):
         denied = HttpResponseError('private detail')

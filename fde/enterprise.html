@@ -363,10 +363,10 @@ summary {cursor:pointer;color:var(--cp-link);font-size:14px;min-height:32px;line
 .location-dialog .toggle input {margin-top:2px;flex:none}
 .location-dialog .paired {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:0 14px;align-items:start}
 .location-dialog input:read-only:not([type=checkbox]) {background:var(--cp-nav);border-color:var(--cp-border)}
-#proposal-mode {display:inline-grid;grid-template-columns:1fr 1fr;gap:3px;padding:3px;max-width:100%;background:var(--cp-nav);border-radius:8px}
-#proposal-mode label {display:grid;place-items:center;min-height:36px;padding:4px 14px;border-radius:6px;cursor:pointer;font-size:14px;font-weight:600}
-#proposal-mode label:has(:checked) {background:var(--cp-surface);color:var(--cp-action);box-shadow:0 0 0 1px var(--cp-border)}
-#proposal-mode label:focus-within {outline:2px solid var(--cp-action)}
+:is(#proposal-mode,#repo-mode) {display:inline-grid;grid-template-columns:1fr 1fr;gap:3px;padding:3px;max-width:100%;background:var(--cp-nav);border-radius:8px}
+:is(#proposal-mode,#repo-mode) label {display:grid;place-items:center;min-height:36px;padding:4px 14px;border-radius:6px;cursor:pointer;font-size:14px;font-weight:600;text-align:center}
+:is(#proposal-mode,#repo-mode) label:has(:checked) {background:var(--cp-surface);color:var(--cp-action);box-shadow:0 0 0 1px var(--cp-border)}
+:is(#proposal-mode,#repo-mode) label:focus-within {outline:2px solid var(--cp-action)}
 #proposal-site-search {display:flex;flex-wrap:wrap;align-items:end;gap:10px}
 #proposal-site-search .field {flex:1 1 280px;margin:0}
 #proposal-site-search button {min-height:44px}
@@ -426,7 +426,17 @@ legend {padding:0;margin-bottom:16px;font-size:1.125rem;font-weight:600}
 #grant {margin:20px 0 0;border-left:3px solid var(--cp-link);padding:0 12px}
 .field {display:grid;gap:8px;font-weight:600;margin-bottom:20px}
 .field:last-child {margin-bottom:0}
-select,input[type=text],input[type=url] {display:block;width:100%;min-width:0;min-height:44px;border-radius:8px;border:1px solid var(--cp-border-strong);padding:8px 12px;font:inherit;font-weight:400;color:inherit;background:var(--cp-surface)}
+select,input[type=text],input[type=url],input[type=password] {display:block;width:100%;min-width:0;min-height:44px;border-radius:8px;border:1px solid var(--cp-border-strong);padding:8px 12px;font:inherit;font-weight:400;color:inherit;background:var(--cp-surface)}
+#repo-import:not([hidden]),#repo-inputs:not([hidden]) {display:grid;gap:12px}
+#repo-review:not([hidden]) {display:grid;gap:10px;min-width:0}
+#repo-import .file-list {margin:0;max-height:260px}
+#repo-import .file-list label,#repo-skipped li,#repo-count {overflow-wrap:anywhere}
+#repo-files .repo-folder {position:sticky;top:0;background:var(--cp-surface-soft);font-weight:600}
+#repo-skipped ul {max-height:150px;overflow:auto;padding-left:18px;font-size:13px}
+#repo-skipped summary {cursor:pointer;color:var(--cp-link)}
+#repo-screening {min-width:0;overflow-wrap:anywhere}
+#repo-omissions {max-height:28dvh;overflow:auto;padding-left:20px;font-size:14px}
+#repo-omissions li {margin-block:6px}
 select:focus-visible,input:focus-visible {outline:3px solid var(--cp-link);outline-offset:3px}
 #summary dd {font-weight:400;min-width:0;overflow-wrap:anywhere}
 #summary dd.index-name,.review-commit {font-family:Consolas,"Courier New",monospace;user-select:all;overflow-wrap:anywhere}
@@ -738,9 +748,13 @@ progress {width:100%;height:12px;accent-color:var(--cp-link)}
           </fieldset>
           <label class="field" id="proposal-drive-field"><span id="proposal-drive-label">Library ID</span><input type="text" id="proposal-drive" required maxlength="200" spellcheck="false"></label>
           <fieldset class="paired" id="proposal-github" hidden disabled>
-            <label class="field">Repository<input type="text" id="proposal-repo" required maxlength="141" placeholder="owner/repository" spellcheck="false"></label>
-            <label class="field">Branch<input type="text" id="proposal-branch" required maxlength="181" spellcheck="false"></label>
+            <label class="field">Repository URL or owner/repository<input type="text" id="proposal-repo" required maxlength="165" placeholder="https://github.com/owner/repository" spellcheck="false"></label>
+            <label class="field">Branch (optional)<input type="text" id="proposal-branch" maxlength="181" placeholder="Default branch" spellcheck="false"></label>
           </fieldset>
+          <div id="repo-mode" role="radiogroup" aria-label="GitHub scope" hidden>
+            <label><input type="radio" class="sr" name="repo-mode" id="repo-root">Whole repository</label>
+            <label><input type="radio" class="sr" name="repo-mode" id="repo-folder" checked>One folder</label>
+          </div>
           <label class="field">Folder path<input type="text" id="proposal-path" required maxlength="400" placeholder="Team/Runbooks" spellcheck="false"></label>
           <label class="toggle"><input type="checkbox" id="proposal-lookup" required><span id="proposal-access"></span></label>
         </fieldset>
@@ -785,7 +799,7 @@ progress {width:100%;height:12px;accent-color:var(--cp-link)}
             <label class="field">Repository<input type="text" id="location-repository" required placeholder="owner/repository"></label>
             <label class="field">Repository ID<input type="text" id="location-repository-id" inputmode="numeric" pattern="[1-9][0-9]*" maxlength="15" required></label>
             <label class="field">Branch<input type="text" id="location-branch" required></label>
-            <label class="field">Folder path<input type="text" id="location-path" required></label>
+            <label class="field">Folder path (/ for whole repository)<input type="text" id="location-path" required></label>
           </div>
           <div class="field" id="location-commit" hidden>Checked commit<code class="review-commit" id="location-commit-value"></code></div>
           <a href="https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party" target="_blank" rel="noopener noreferrer">GitHub App installation and approval</a>
@@ -815,6 +829,35 @@ progress {width:100%;height:12px;accent-color:var(--cp-link)}
       <legend>Knowledge provider</legend>
       <div id="providers"></div>
       <p id="grant"></p>
+      <fieldset id="repo-import" hidden disabled>
+        <label class="field" id="repo-audience-field">Access<select id="repo-audience">
+          <option value="personal">Only me</option><option value="group">Shared library</option>
+        </select></label>
+        <fieldset id="repo-inputs">
+          <label class="field">GitHub repository<input id="repo-url" type="text" maxlength="165" required placeholder="https://github.com/owner/repo" spellcheck="false"></label>
+          <div class="paired">
+            <label class="field">Branch<input type="text" id="repo-ref" maxlength="181" placeholder="Default branch" spellcheck="false"></label>
+            <label class="field">Folder<input type="text" id="repo-path" maxlength="241" placeholder="Whole repository" spellcheck="false"></label>
+          </div>
+          <label class="toggle"><input type="checkbox" id="repo-auth">Use a GitHub token for private access or higher rate limits</label>
+          <label class="field" hidden id="repo-key-field">Fine-grained token (Contents: read)<input type="password" disabled required id="repo-key" autocomplete="off" spellcheck="false"><small>Sent only to api.github.com. Not saved by FDE.</small></label>
+        </fieldset>
+        <fieldset id="repo-review" hidden disabled>
+          <div class="row"><strong id="repo-description" class="grow review-commit"></strong><button type="button" id="repo-edit">Back</button></div>
+          <small id="repo-count" role="status"></small>
+          <details id="repo-skipped"><summary id="repo-skip-count"></summary><ul id="repo-reasons"></ul></details>
+          <label class="toggle"><input type="checkbox" id="repo-all">Select all supported files</label>
+          <ul class="file-list" id="repo-files" aria-label="Repository files"></ul>
+          <label class="toggle"><input type="checkbox" required id="repo-consent">I can copy these synthetic files to Azure for my use. Images use Content Understanding. This snapshot stays until removed, even if GitHub access changes. Metered charges apply.</label>
+        </fieldset>
+        <section id="repo-screening" hidden aria-labelledby="repo-screening-title">
+          <div class="row"><strong id="repo-screening-title" class="grow" tabindex="-1">Review filtered files</strong><button type="button" id="repo-revise">Back</button></div>
+          <p id="repo-screening-count" role="status"></p>
+          <ul id="repo-omissions"></ul>
+          <small>Only the listed changes will be applied. No files uploaded yet.</small>
+        </section>
+      </fieldset>
+      <button type="button" id="request-repo" hidden><svg aria-hidden="true"><use href="/icons.svg#plus"/></svg>Request another repository</button>
     </fieldset>
     <fieldset id="location-step" hidden disabled>
       <legend id="location-title">Location</legend>
@@ -1125,6 +1168,11 @@ const publicationFailures={
   analysis_access:'Content Understanding denied access to the ingestion worker.',
   analysis_configuration:'Check the model deployments configured for Content Understanding.',
   analysis_failed:'Content Understanding could not complete the analysis.',
+  analysis_throttled:'Content Understanding or its model reached a rate limit. Wait a minute, then retry publication.',
+  analysis_poll_throttled:'Azure limited the analysis status checks. The result could not be confirmed. Retry publication later.',
+  analysis_rejected:'Content Understanding rejected the input. Check the file format and size.',
+  analysis_timeout:'Content Understanding timed out. The result could not be confirmed.',
+  analysis_unavailable:'Content Understanding was unavailable. Retry publication when service resumes.',
   incomplete_analysis:'Content Understanding did not return complete evidence for this file.',
   invalid_analysis:'FDE could not read the Content Understanding result.',
   unexpected_analysis:'The analysis result did not match the requested analyzer or file.',
@@ -1169,8 +1217,9 @@ const publicationFailures={
 };
 
 function publicationFailure(source) {
-  const reason=source.files?.[0]?.reason;
-  return Object.hasOwn(publicationFailures,reason)?publicationFailures[reason]:
+  const failed=source.files?.find(file=>file.position===source.failed_position&&Number.isInteger(source.failed_position));
+  const reason=(failed||source.files?.[0])?.reason;
+  return Object.hasOwn(publicationFailures,reason)?(failed?`${failed.path}: `:'')+publicationFailures[reason]:
     'Publication stopped. No evidence from this version is searchable.';
 }
 
@@ -1240,7 +1289,7 @@ function targetFields(target) {
   return [['Approval reference',target.approval],['Permission',target.permission],['Download host',target.download_host],
     ...libraryFields(target.library),['Site ID',target.site],['Drive ID',target.drive],['Parent ID',target.parent],['Installation ID',target.installation],
     ['Repository',target.repository],['Repository ID',target.repository_id],['Branch',target.branch],
-    [target.repository?'Folder path':'Folder ID',target.folder],['Checked commit',target.git?.commit],['Approved readers',target.reader_count]];
+    [target.repository?'Folder path':'Folder ID',target.repository&&target.folder==='/'?'Whole repository':target.folder],['Checked commit',target.git?.commit],['Approved readers',target.reader_count]];
 }
 
 function appendFields(list,fields) {
@@ -1251,7 +1300,7 @@ function appendFields(list,fields) {
     label.textContent=key;
     detail.textContent=value;
     if(key==='Search index')detail.className='index-name';
-    if(key==='Checked commit')detail.className='review-commit';
+    if(key==='Checked commit'||key==='Commit')detail.className='review-commit';
     list.append(label,detail);
   }
 }
@@ -1378,6 +1427,11 @@ function proposalProvider() {
   element('proposal-drive').required=provider==='sharepoint'&&!siteMode();
   element('proposal-drive-label').textContent=provider==='onedrive'?'Drive ID (optional)':'Library ID';
   element('proposal-github').hidden=element('proposal-github').disabled=!github;
+  element('repo-mode').hidden=!github;
+  const root=github&&element('repo-root').checked;
+  element('proposal-path').closest('label').hidden=element('proposal-path').disabled=root;
+  element('proposal-path').pattern=github?'(?!/$).+':'.+';
+  element('proposal-path').placeholder=github?'src':'Team/Runbooks';
   element('proposal-boundary').textContent=github?`GitHub App installation ${scope}`:scope;
   element('proposal-access').textContent=github?'Check my access to this synthetic repository, branch and folder. No files copied.':
     provider==='onedrive'?'Check my existing OneDrive for Business and this synthetic folder. No files copied.':
@@ -1405,13 +1459,26 @@ function proposalStep(review=null) {
   element('proposal-heading').focus();
 }
 
-element('request-location').onclick=()=>{
+function requestLocation(provider) {
   element('proposal-form').reset();
+  if(provider)element('proposal-provider').value=provider;
   clearLibraries();
   proposalDialog.showModal();
   proposalStep();
+}
+element('request-location').onclick=()=>requestLocation();
+function requestRepository() {
+  closeSetup();
+  requestLocation('github');
+}
+element('request-repo').onclick=requestRepository;
+element('repo-mode').onchange=proposalProvider;
+element('proposal-repo').onchange=()=>{
+  const title=element('proposal-title');
+  if(!title.value.trim())title.value=element('proposal-repo').value.trim().replace(/\/$/,'').split('/').at(-1).replace(/\.git$/,'').slice(0,96);
 };
 element('proposal-provider').onchange=()=>{
+  element('repo-folder').checked=true;
   for(const key of ['drive','path','site','repo','branch'])element('proposal-'+key).value='';
   clearLibraries();
   proposalProvider();
@@ -1444,8 +1511,10 @@ element('proposal-form').onsubmit=event=>{
       const provider=value('provider');
       const title=value('title');
       if(!title)throw new FolderProblem('Enter a location name.');
+      if(provider==='github'&&!element('repo-root').checked&&value('path')==='/')
+        throw new FolderProblem('Choose Whole repository or enter a folder name.');
       const lookup={provider,reviewed:element('proposal-lookup').checked,...(provider==='github'?
-        {repository:value('repo'),branch:value('branch'),folder:value('path')}:{drive:value('drive')||undefined,path:value('path')})};
+        {repository:value('repo'),branch:value('branch')||undefined,folder:element('repo-root').checked?'/':value('path')}:{drive:value('drive')||undefined,path:value('path')})};
       if(siteMode()) {
         const option=element('proposal-library').selectedOptions[0];
         if(!option?.dataset.snapshot)throw new FolderProblem('Find and select a document library.');
@@ -1753,7 +1822,7 @@ async function loadCatalog() {
   element('source-count').textContent=catalog.sources.length;
   element('requests').hidden=!catalog.approvals.length;
   element('empty').hidden=Boolean(catalog.sources.length);
-  const canAdd=Object.values(catalog.providers).some(provider=>provider.audiences.length);
+  const canAdd=Object.values(catalog.providers).some(provider=>provider.audiences.length)||Boolean(azure&&catalog.requestable?.github);
   const canUpload=Boolean(catalog.providers.folder?.audiences.length);
   if(preview&&canUpload&&!previewUploads)previewUploads=await api('/api/preview/uploads');
   element('ask-upload').hidden=element('local-upload').hidden=!canUpload;
@@ -2972,6 +3041,7 @@ element('remove-selection').onclick=()=>run(async()=>{
 
 function closeSetup() {
   clearTimeout(refreshTimer);
+  clearRepository();
   syncReview=null;
   if(setupDialog.open)setupDialog.close();
   element('setup-message').textContent='';
@@ -2996,12 +3066,27 @@ function providerChoices() {
   for(const [key,provider] of Object.entries(catalog.providers)) {
     const option=element('provider-option').content.firstElementChild.cloneNode(true);
     option.querySelector('use').setAttribute('href','/icons.svg#'+icons[key]);
-    option.querySelector('strong').textContent=provider.title;
-    option.querySelector('small').textContent=provider.audiences.map(kind=>audiences[kind]).join(' / ')||'Unavailable for this account';
+    const github=azure&&key==='github';
+    const canRequest=github&&catalog.requestable?.github;
+    const personal=github&&canImportRepository();
+    option.querySelector('strong').textContent=github?'GitHub repository':provider.title;
+    option.querySelector('small').textContent=personal?'Public or private':provider.audiences.map(kind=>audiences[kind]).join(' / ')||
+      (canRequest?'Request access':github?'Requires GitHub App and publisher access':'Unavailable for this account');
     const radio=option.querySelector('input');
     radio.value=key;
-    radio.disabled=!provider.audiences.length;
-    radio.onchange=()=>element('grant').textContent=provider.access;
+    radio.disabled=!provider.audiences.length&&!canRequest&&!personal;
+    radio.onchange=()=>{
+      clearRepository();
+      element('grant').textContent=provider.access;
+      element('request-repo').hidden=!(canRequest&&provider.audiences.length);
+      element('next').textContent='Continue';
+      if(personal) {
+        element('repo-import').hidden=element('repo-import').disabled=false;
+        element('repo-audience-field').hidden=!canRequest&&!provider.audiences.length;
+        element('repo-audience').value='personal';
+        repositoryMode();
+      }
+    };
     if(!radio.disabled&&first) {
       radio.checked=true;
       radio.onchange();
@@ -3009,6 +3094,327 @@ function providerChoices() {
     }
     container.append(option);
   }
+}
+
+let repoPreview=null;
+function canImportRepository() {
+  return azure&&catalog?.providers.folder?.audiences.includes('personal');
+}
+
+function clearRepository() {
+  repoPreview=null;
+  element('repo-screening').hidden=true;
+  element('repo-omissions').replaceChildren();
+  element('repo-screening-count').textContent='';
+  element('repo-files').replaceChildren();
+  element('repo-reasons').replaceChildren();
+  element('repo-skipped').open=false;
+  element('repo-description').textContent=element('repo-count').textContent='';
+  element('repo-key').value='';
+  element('repo-auth').checked=element('repo-consent').checked=false;
+  element('repo-key-field').hidden=element('repo-key').disabled=true;
+  element('repo-import').hidden=element('repo-import').disabled=true;
+}
+
+function repositoryMode() {
+  const personal=element('repo-audience').value==='personal';
+  const review=personal&&!!repoPreview;
+  const prepared=review&&repoPreview.prepared;
+  element('repo-inputs').disabled=element('repo-inputs').hidden=!personal||review;
+  element('repo-review').disabled=element('repo-review').hidden=!review||!!prepared;
+  element('repo-screening').hidden=!prepared;
+  element('repo-audience').disabled=review;
+  element('request-repo').hidden=personal||!catalog.requestable?.github||!catalog.providers.github.audiences.length;
+  element('grant').textContent=personal?'Only me / Personal snapshot':catalog.providers.github.access;
+  element('next').textContent=!personal?'Continue':prepared?`Upload ${prepared.entries.length} ${prepared.entries.length===1?'file':'files'}`:
+    review?'Import selected files':'Review files';
+  element('setup-notice').textContent=personal?'Personal copy. No shared access.':'Azure workspace. Only approved locations are available.';
+}
+
+element('repo-auth').onchange=()=>{
+  element('repo-key').value='';
+  element('repo-key-field').hidden=element('repo-key').disabled=!element('repo-auth').checked;
+};
+element('repo-audience').onchange=()=>{
+  element('repo-auth').checked=false;
+  element('repo-auth').onchange();
+  repositoryMode();
+};
+element('repo-revise').onclick=()=>{
+  delete repoPreview.prepared;
+  element('repo-omissions').replaceChildren();
+  element('repo-consent').checked=false;
+  repositoryMode();
+  message(element('repo-auth').checked?'Use Back to re-enter the token before reading private files again.':'');
+};
+element('repo-edit').onclick=()=>{
+  repoPreview=null;
+  element('repo-consent').checked=false;
+  element('repo-files').replaceChildren();
+  repositoryMode();
+  message('');
+};
+
+async function githubRead(repository,route,item=null) {
+  const raw=Boolean(item);
+  const headers={Accept:raw?'application/vnd.github.raw+json':'application/vnd.github+json'};
+  let url=`https://api.github.com/repos/${repository}${route}`;
+  if(element('repo-auth').checked) {
+    const token=element('repo-key').value.trim();
+    if(!/^github_pat_[A-Za-z0-9_]+$/.test(token))throw new FolderProblem('Use a fine-grained GitHub token with read access to this repository.');
+    headers.Authorization='Bearer '+token;
+  } else if(raw) {
+    url=`https://raw.githubusercontent.com/${repository}/${repoPreview.commit}/${item.path.split('/').map(encodeURIComponent).join('/')}`;
+    delete headers.Accept;
+  }
+  try {
+    const response=await fetch(url,{
+      headers,credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(30000)});
+    if(!response.ok)throw new FolderProblem(response.status===403||response.status===429?
+      'GitHub denied access or reached its rate limit. Check repository permissions or try again later.':
+      'GitHub could not read this repository or branch. Check the URL, branch and private repository access.');
+    return raw?await response.blob():await response.json();
+  } catch(error) {
+    if(error instanceof FolderProblem)throw error;
+    throw new FolderProblem('Could not reach the GitHub API. Check your connection and try again.');
+  }
+}
+
+function selectedRepoFiles() {
+  const {files:available,skipped,folders}=repoPreview;
+  const files=available.filter(item=>item.check.checked);
+  const size=files.reduce((total,item)=>total+item.size,0);
+  for(const [check,items] of folders) {
+    const count=items.filter(item=>item.check.checked).length;
+    check.checked=count>0&&count===items.length;
+    check.indeterminate=count>0&&count<items.length;
+  }
+  const limits=catalog.repository_policy;
+  element('repo-count').textContent=`${available.length+skipped.length} discovered / ${files.length} of ${available.length} supported files selected / ${fileSize(size)}. Limit: ${limits.files} files, ${fileSize(limits.total)}.`;
+  return {files,size};
+}
+
+function selectRepositoryFiles(event) {
+  const check=event.target;
+  for(const item of repoPreview.folders.get(check)||[])item.check.checked=check.checked;
+  element('repo-consent').checked=false;
+  selectedRepoFiles();
+}
+element('repo-files').onchange=element('repo-all').onchange=selectRepositoryFiles;
+
+function classifyRepository(tree,folder) {
+  const policy=catalog.repository_policy;
+  if(!policy)throw new FolderProblem('Refresh Knowledge to load the repository file policy.');
+  const types=new Map(Object.entries(policy.types).flatMap(([name,extensions])=>extensions.split(' ').map(ext=>[ext,name])));
+  const sensitive=new RegExp(policy.sensitive,'i');
+  const generated=new RegExp(policy.generated,'i');
+  const files=[],skipped=[];
+  const seen=new Set();
+  for(const item of tree) {
+    const path=item.path;
+    if(item.type==='tree'||folder!=='/'&&!path.startsWith(folder+'/'))continue;
+    const parts=path.split('/');
+    const name=parts.at(-1).toLowerCase();
+    const category=policy.names.includes(name)?'Project':name.includes('.')&&types.get(name.split('.').at(-1));
+    let reason='';
+    if(item.type!=='blob'||!['100644','100755'].includes(item.mode))reason='Link or submodule';
+    else if(parts.some(part=>part.startsWith('.')))reason='Hidden path';
+    else if(sensitive.test(path))reason='Sensitive path';
+    else if(generated.test(path))reason='Build output or dependency';
+    else if(!category)reason='Unsupported format';
+    else if(!item.size)reason='Empty file';
+    else if(item.size>catalog.upload_limits.per_file)reason='Too large';
+    else if(!/^[a-f0-9]{40}$/.test(item.sha)||path.length>1024||parts.some(part=>!part||part.length>255||/[\\:\x00-\x1f]|[ .]$/.test(part)))reason='Invalid path or blob';
+    else if(seen.has(path.toLowerCase()))reason='Duplicate path';
+    if(reason)skipped.push({path,reason});
+    else {
+      seen.add(path.toLowerCase());
+      files.push({...item,category});
+    }
+  }
+  return {files,skipped};
+}
+
+function renderRepositoryFiles() {
+  const {files,skipped}=repoPreview;
+  const unsupported=skipped.filter(item=>item.reason==='Unsupported format').length;
+  element('repo-skipped').hidden=!skipped.length;
+  element('repo-skip-count').textContent=`${unsupported} unsupported / ${skipped.length-unsupported} excluded`;
+  const reasons=element('repo-reasons');
+  reasons.replaceChildren();
+  for(const item of skipped) {
+    const row=document.createElement('li');
+    row.textContent=`${item.reason}: ${item.path}`;
+    reasons.append(row);
+  }
+  const list=element('repo-files');
+  list.replaceChildren();
+  const folders=new Map();
+  for(const [index,item] of files.entries()) {
+    item.index=index;
+    const parts=item.path.split('/');
+    parts.pop();
+    for(let depth=1;depth<=parts.length;depth++) {
+      const path=parts.slice(0,depth).join('/');
+      if(!folders.has(path))folders.set(path,[]);
+      folders.get(path).push(item);
+    }
+  }
+  repoPreview.folders=new Map([[element('repo-all'),files]]);
+  function addRow(id,text,detail,group=false) {
+    const row=document.createElement('li');
+    if(group)row.className='repo-folder';
+    const check=document.createElement('input');
+    check.type='checkbox';
+    check.checked=true;
+    check.id=id;
+    const label=document.createElement('label');
+    label.htmlFor=id;
+    label.textContent=text;
+    const size=document.createElement('small');
+    size.textContent=detail;
+    row.append(check,label,size);
+    list.append(row);
+    return check;
+  }
+  function fileRow(item) {
+    item.check=addRow('repo-file-'+item.index,item.path.split('/').at(-1),fileSize(item.size));
+    const label=item.check.labels[0];
+    label.title=item.path;
+    const category=document.createElement('small');
+    category.textContent=item.category;
+    label.append(category);
+  }
+  for(const item of files)if(!item.path.includes('/'))fileRow(item);
+  for(const [path,items] of folders) {
+    const check=addRow('repo-group-'+(repoPreview.folders.size-1),path+'/',`${items.length} files`,true);
+    repoPreview.folders.set(check,items);
+    for(const item of items)if(item.path.slice(0,item.path.lastIndexOf('/'))===path)fileRow(item);
+  }
+  selectedRepoFiles();
+}
+
+async function reviewRepository() {
+  const repository=element('repo-url').value.trim().replace(/^https:\/\/github\.com\//i,'').replace(/\/$/,'').replace(/\.git$/,'');
+  const folder=element('repo-path').value.trim().replace(/^\/|\/$/g,'')||'/';
+  if(!/^[A-Za-z0-9_-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(repository)||repository.includes('..'))
+    throw new FolderProblem('Enter a GitHub repository URL or owner/repository.');
+  const metadata=await githubRead(repository,'');
+  const branch=element('repo-ref').value.trim()||metadata.default_branch;
+  if(!branch||branch.split('/').some(part=>!part||part.startsWith('.')||part.includes('..')))
+    throw new FolderProblem('Enter a valid branch.');
+  const head=await githubRead(repository,'/branches/'+branch.split('/').map(encodeURIComponent).join('/'));
+  const commit=head.commit?.sha;
+  const tree=head.commit?.commit?.tree?.sha;
+  if(head.name!==branch||![commit,tree].every(value=>/^[a-f0-9]{40}$/.test(value)))throw new FolderProblem('GitHub returned an incomplete branch.');
+  const inventory=await githubRead(repository,`/git/trees/${tree}?recursive=1`);
+  if(inventory.truncated!==false||inventory.sha!==tree)throw new FolderProblem('GitHub returned an incomplete tree. Choose a smaller repository.');
+  const {files,skipped}=classifyRepository(inventory.tree,folder);
+  if(!files.length&&!skipped.length)throw new FolderProblem('No files in this location.');
+  repoPreview={repository,folder,branch,commit,files,skipped};
+  element('repo-description').textContent=`${repository} / ${branch} / ${commit.slice(0,8)}`;
+  renderRepositoryFiles();
+  repositoryMode();
+  element('repo-review').scrollIntoView({block:'nearest'});
+  message('');
+}
+
+async function gitBlobId(file) {
+  const bytes=await new Blob([`blob ${file.size}\0`,file]).arrayBuffer();
+  const hash=await crypto.subtle.digest('SHA-1',bytes);
+  return Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+
+async function importRepository() {
+  if(repoPreview.prepared)return uploadRepository();
+  const {files,size}=selectedRepoFiles();
+  const {repository}=repoPreview;
+  const limits=catalog.repository_policy;
+  if(!files.length||files.length>limits.files||size>limits.total)
+    throw new FolderProblem(`Select 1 to ${limits.files} files up to ${fileSize(limits.total)} total.`);
+  if(!element('repo-consent').checked)throw new FolderProblem('Confirm the selected snapshot.');
+  const entries=[];
+  const copies=new Map();
+  try {
+    const restricted=new RegExp(limits.restricted,'i');
+    const skipped=[];
+    const filtered=[];
+    for(let offset=0;offset<files.length;offset+=4) {
+      const batch=files.slice(offset,offset+4);
+      message(`Reading GitHub files ${offset+1} to ${offset+batch.length} of ${files.length}`);
+      const results=await Promise.allSettled(batch.map(async item=>{
+        let file=await githubRead(repository,'/git/blobs/'+item.sha,item);
+        if(file.size!==item.size||await gitBlobId(file)!==item.sha)throw new FolderProblem('GitHub file changed. Review again.');
+        let blob=item.sha;
+        if(item.category!=='Images') {
+          let text;
+          try {text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());}
+          catch {return 'Not UTF-8';}
+          if(!text.trim()||text.includes('\0'))return 'Empty or binary';
+          if(restricted.test(text)) {
+            const multiline=/-----BEGIN [^\n]*KEY|\b(?:password|clientsecret|secret|token|accountkey|api[_-]?key)\s*[:=][ \t]*\r?\n/i;
+            if(item.category==='Diagrams'||multiline.test(text))return 'Potential sensitive content';
+            const lines=text.split('\n');
+            let count=0;
+            for(const [index,line] of lines.entries())if(restricted.test(line)) {
+              lines[index]='';
+              count++;
+            }
+            const clean=lines.join('\n');
+            if(!clean.trim()||restricted.test(clean))return 'Potential sensitive content';
+            file=new Blob([clean]);
+            blob=await gitBlobId(file);
+            filtered.push(`${item.path}: ${count} ${count===1?'line':'lines'} omitted`);
+          }
+        }
+        copies.set(item.path,file);
+        return {path:item.path,size:file.size,blob,original_blob:blob!==item.sha?item.sha:undefined,digest:await digest(file)};
+      }));
+      for(const [index,result] of results.entries()) {
+        if(result.status==='rejected')throw result.reason;
+        if(typeof result.value==='string')skipped.push(`${result.value}: ${batch[index].path}`);
+        else entries.push(result.value);
+      }
+    }
+    if(!entries.length)throw new FolderProblem('No files passed content checks. '+skipped.join('; '));
+    repoPreview.prepared={entries,copies};
+    const list=element('repo-omissions');
+    list.replaceChildren();
+    for(const reason of [...skipped,...filtered]) {
+      const row=document.createElement('li');
+      row.textContent=reason;
+      list.append(row);
+    }
+    element('repo-screening-count').textContent=`${entries.length} ready to upload / ${filtered.length} filtered / ${skipped.length} skipped`;
+    repositoryMode();
+    message('');
+    element('repo-screening-title').focus();
+    if(skipped.length||filtered.length)return;
+  } finally {
+    element('repo-key').value='';
+  }
+  await uploadRepository();
+}
+
+async function uploadRepository() {
+  const {repository,branch,folder,commit,prepared:{entries,copies}}=repoPreview;
+  message(`Creating a personal snapshot for ${entries.length} files...`);
+  let source;
+  try {
+    source=await write('/api/knowledge/github/snapshots',{repository,branch,folder,commit,files:entries,reviewed:true,synthetic:true});
+  } catch(error) {
+    if(error===503)throw new FolderProblem('Import paused (503). The ingestion service is unavailable. Retry the upload here without downloading the files again.');
+    if(error===422||error===413)throw new FolderProblem(`Snapshot rejected (${error}). Go back to check your selection and file sizes.`);
+    if(error===409)throw new FolderProblem('Snapshot conflict (409). Check My sources before retrying.');
+    if(error===401||error===403||error instanceof MicrosoftProblem)throw error;
+    throw new FolderProblem('Could not confirm snapshot creation. Check My sources before retrying to avoid a duplicate.');
+  }
+  clearRepository();
+  clearFolder();
+  for(const [path,file] of copies)picked.set(path,file);
+  openSetup(source);
+  element('copy-files').checked=true;
+  await processFolder(true);
 }
 
 function choices(key,items,value,placeholder) {
@@ -3069,7 +3475,8 @@ function renderFiles(files,editing=false) {
       status.className='state';
       status.dataset.state=file.state;
       const failed=azure&&selected.status==='Processing failed';
-      status.textContent=failed&&file.state==='Cleared'?'Scan cleared':
+      status.textContent=failed&&file.position===selected.failed_position&&Number.isInteger(selected.failed_position)?'Processing failed':
+        failed&&file.state==='Cleared'?'Scan cleared':
         file.reason&&(!failed||Object.hasOwn(publicationFailures,file.reason))?`${file.state}: ${file.reason.replaceAll('_',' ')}`:file.state;
       row.append(status);
     }
@@ -3167,8 +3574,10 @@ function intakeBlock(source) {
   if(!status.ingestion)return 'Uploads paused. The ingestion queue is unavailable.';
   if(!pilotFiles()&&!catalog.delivery_verified)return policy?'Uploads paused. Defender delivery is not verified in Processing and cleanup.':
     'Uploads paused. An administrator must verify Defender delivery and cleanup.';
-  if(!source||source.provider==='github')return '';
+  if(!source)return '';
   const files=syncReview?.files||source.files||[];
+  if(source.provider==='github')return files.some(file=>/\.(png|jpe?g)$/i.test(file.path))&&!status.documents?
+    'Content Understanding is not ready for repository images.':'';
   if(files.some(file=>!file.path.toLowerCase().endsWith('.csv')&&!status[file.image_kind==='photo'?'photos':'documents']))
     return 'Content Understanding is not ready for these files. Check model defaults and analyzer access.';
   return '';
@@ -3224,6 +3633,7 @@ function personalPdf() {
 }
 
 function uploadLabel() {
+  if(selected.provider==='github'&&selected.audience==='personal'&&picked.size)return 'Resume upload';
   if(azure)return personalPdf()?'Upload and index PDF':'Upload to Azure';
   if(personalPdf())return 'Upload PDF and ask';
   if(selected.files.length!==1)return 'Upload files';
@@ -3244,12 +3654,13 @@ function renderSummary() {
     ['Processing',azure?provider.cost:null]
   ]:[['Source',selected.name],['Provider',provider.title],['Location',selected.locations[selected.scope]],
     ...targetFields(selected.target),
-    ['Folder',folder?.root==='Files'?null:folder?.root],['Version',folder?.version],['Files',folder?`${folder.count} / ${fileSize(folder.size)}`:null],
+    ['Folder',selected.provider==='github'||folder?.root==='Files'?null:folder?.root],['Version',folder?.version],['Files',folder?`${folder.count} / ${fileSize(folder.size)}`:null],
     ['Changes',changes?`${changes.added} added, ${changes.changed} changed, ${changes.removed} removed`:null],
-    ['Commit',syncReview?.commit],['Sample items',folder?null:selected.sample_items],['Audience',selected.group_id?catalog.groups[selected.group_id]:'Only me'],
+    ['Commit',syncReview?syncReview.commit:selected.commit],['Sample items',folder?null:selected.sample_items],['Audience',selected.group_id?catalog.groups[selected.group_id]:'Only me'],
     ['Group ID',selected.group_object_id||folder?.group],['Requested by',selected.requester],['Refresh',schedules[selected.refresh]],
     ['Data copies',folder&&!azure?'Local originals, extracted evidence and a searchable index after publication. No folder watcher.':provider.copies],
-    ['Permissions',provider.access],['Cost drivers',folder&&!azure?'Local storage only. No cloud processing.':provider.cost],
+    ['Permissions',selected.provider==='github'&&selected.audience==='personal'?'Only me. This uploaded copy is independent of GitHub permissions.':provider.access],
+    ['Cost drivers',folder&&!azure?'Local storage only. No cloud processing.':provider.cost],
     ['Revision',selected.revision],['Sync',syncReview?'Pending review':selected.sync_status],
     ['Search service',receipt?.service],['Search index',receipt?.index],['Verified passages',receipt?.chunks],
     ['Foundry IQ',receipt?'Source and access probes passed at publication':null],
@@ -3313,7 +3724,7 @@ function renderSummary() {
       'Ready to process':publicationBlock()||'Files uploaded. Publication makes the evidence and originals available to the approved audience.',
       'Scan complete':publicationBlock()||'Intake checks passed. Publication makes the evidence and original files available to the approved audience.',
       Analyzing:selected.handoff==='pending'?'Waiting for queue confirmation. Delivery retries automatically.':
-        selected.handoff==='queued'?'Queued for the ingestion worker.':'Extracting document evidence and structured rows.',
+        selected.handoff==='queued'?'Queued for the ingestion worker.':selected.provider==='github'?'Analyzing source files and code relationships.':'Extracting document evidence and structured rows.',
       Indexing:'Preparing the searchable index for this version.',
       Verifying:'Checking citations and access boundaries.',
       'Processing failed':failure||(needsText&&!azure?'A page has no readable text. The local preview cannot run OCR. This PDF is not searchable.':
@@ -3377,6 +3788,7 @@ function showStep(next) {
     else if(approval)submit.textContent='Approve scope';
     else if(personalUpload()||selected.status==='Awaiting upload')submit.textContent=uploadLabel();
     else if(selected.searchable&&personalPdf())submit.textContent='Ask about PDF';
+    else if(selected.searchable&&selected.provider==='github'&&tabCanAsk)submit.textContent='Ask about repository';
     else if(canPublish())submit.textContent=selected.status==='Processing failed'?'Retry publication':'Publish library';
     else submit.textContent=actions[selected.status]||'Done';
   } else submit.textContent={provider:'Continue',location:'Continue',audience:'Review',local:'Review files'}[step];
@@ -3386,7 +3798,7 @@ function showStep(next) {
   if(blocked)element('folder-note').scrollIntoView({block:'center'});
 }
 
-async function askPdf(source) {
+async function askSource(source) {
   const draft=draftWithout(inputs().filter(box=>box.value!==source.id).map(box=>box.dataset.tag));
   await loadOptions(null);
   const boxes=Array.from(element('source-choices').querySelectorAll('input'));
@@ -3412,7 +3824,7 @@ async function refreshSource(source,askWhenReady) {
     const published=await write(`${sourcePath}/${current.id}/publish`,{revision:current.revision,reviewed:true});
     return openSetup(published,true);
   }
-  if(samePdf&&current.searchable)return askPdf(current);
+  if(samePdf&&current.searchable)return askSource(current);
   openSetup(current,samePdf);
 }
 
@@ -3477,6 +3889,7 @@ async function command(action) {
 
 async function processFolder(upload) {
   const askWhenReady=upload&&personalPdf();
+  const repository=upload&&selected.provider==='github'&&selected.audience==='personal';
   const files=selected.files.filter(file=>file.state===(upload?'Pending':'Quarantined'));
   if(upload) {
     if(!element('copy-files').checked)throw new FolderProblem('Confirm the copy before uploading.');
@@ -3521,9 +3934,12 @@ async function processFolder(upload) {
       selected=await write(`${sourcePath}/${selected.id}/publish`,{revision:selected.revision,reviewed:element('copy-files').checked});
     }
   } finally {
-    clearFolder();
+    const partial=repository&&selected.files.some(file=>file.state==='Pending');
+    if(!partial)clearFolder();
+    element('progress').hidden=true;
     try {
       await refreshSource(selected,askWhenReady);
+      if(partial&&selected?.status!=='Awaiting upload')clearFolder();
     } catch (error) {
       if(error===401||error===403)throw error;
       closeSetup();
@@ -3689,6 +4105,23 @@ setup.onsubmit=event=>{
   return run(async()=>{
     if(step==='provider') {
       const provider=setup.querySelector('input[name=provider]:checked').value;
+      if(provider==='github'&&canImportRepository()&&element('repo-audience').value==='personal') {
+        element('provider-step').disabled=true;
+        try {
+          if(!repoPreview)return await reviewRepository();
+          await importRepository();
+        } catch(error) {
+          if(selected?.status==='Awaiting upload'&&picked.size&&error!==401&&error!==403) {
+            const remaining=selected.files.filter(item=>item.state==='Pending').length;
+            const reason=error instanceof FolderProblem?error.message:accessMessage(error);
+            throw new FolderProblem(`${reason} ${remaining} files remaining. Keep this dialog open to resume.`);
+          }
+          throw error;
+        } finally {element('provider-step').disabled=step!=='provider';}
+        return;
+      }
+      if(azure&&provider==='github'&&!catalog.providers.github.audiences.length&&catalog.requestable?.github)
+        return requestRepository();
       const draft=await write(sourcePath,{provider,authorize_sample:!azure});
       await loadCatalog();
       openSetup(draft);
@@ -3712,8 +4145,8 @@ setup.onsubmit=event=>{
       await processFolder(true);
     } else if(selected.status==='Quarantined'&&canScan()) {
       await processFolder(false);
-    } else if(selected.searchable&&personalPdf()) {
-      await askPdf(selected);
+    } else if(selected.searchable&&(personalPdf()||selected.provider==='github'&&tabCanAsk)) {
+      await askSource(selected);
     } else if(canPublish()) {
       await command('publish');
     } else {

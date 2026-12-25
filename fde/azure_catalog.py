@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from pydantic import Field
 
 from . import ingestion
-from .external import ConnectorTrust, SiteLookup
+from .external import ConnectorTrust, SiteLookup, check_repository_file, repository_policy
 from .gateway import Input
 from .identity import EnterpriseEntra, check_access, current_user, permissions, require_action
 from .indexing import Scope, identifier
@@ -71,6 +71,18 @@ class ScanCheck(Input):
 
 def conflict():
     return HTTPException(409, 'Source changed or is not in the expected state.')
+
+
+def personal_repository(row):
+    return row['provider'] == 'github' and row['scope'] == UPLOAD and row['audience'] == 'personal' and not row['binding']
+
+
+def owner_allowed(row, user, actions):
+    if row['owner'] != user.owner:
+        return False
+    if personal_repository(row):
+        return 'add_personal' in actions
+    return row['audience'] in audiences(row['provider'], actions)
 
 
 def retired_versions(state):
@@ -461,9 +473,9 @@ class AzureCatalog:
         if not (status['online'] and status['ingestion'] and (not self.scan_required or status['receipts'])):
             raise HTTPException(503, 'Upload paused. Check the ingestion worker and its queues.')
         receipt = self.require_delivery(state)
-        if provider == 'github':
-            return receipt
         for item in files:
+            if provider == 'github' and not item['path'].lower().endswith(tuple(ingestion.IMAGES)):
+                continue
             if not item['path'].lower().endswith('.csv') and not status['photos' if item.get('image_kind') == 'photo' else 'documents']:
                 raise HTTPException(503, 'Upload paused. Check Content Understanding permissions and model defaults.')
         return receipt
@@ -532,6 +544,8 @@ class AzureCatalog:
         output = {key: row[key] for key in ('id', 'provider', 'name', 'audience', 'group_id', 'revision', 'status',
                                             'refresh', 'scope', 'last_success')}
         locations = self.locations(row['provider'], row['owner'])
+        if personal_repository(row):
+            locations = {UPLOAD: 'Personal GitHub snapshot'}
         current = row['scope'] in locations
         if current and row['binding']:
             current = self.registry.binding(row['provider'], row['scope'], row['owner']) == row['binding']
@@ -573,8 +587,16 @@ class AzureCatalog:
             output.update(status='Refresh required', last_success=None)
             return dict(output, locations=locations, actions=actions, searchable=False,
                         sync_status='File policy changed' if changed else 'Access or version changed')
+        if owner and row['status'] == 'Processing failed' and 'failed_position' in row:
+            output['failed_position'] = row['failed_position']
         if row['binding'] and current:
             output['target'] = self.registry.target(row['scope'])
+            if owner and row['provider'] == 'github' and row['files']:
+                output['commit'] = row['files'][0]['commit']
+        elif personal_repository(row):
+            output['target'] = row['origin']
+            output['commit'] = row['origin']['commit']
+            actions = tuple(action for action in actions if action != 'revise')
         elif review and not current:
             actions = ('return',)
         if ready and owner and owner.owner == row['owner'] and not review:
@@ -604,19 +626,19 @@ class AzureCatalog:
                 cost = 'Blob storage, embeddings and Search capacity.'
                 if self.scan_required:
                     cost += ' Malware scanning.'
-                if key != 'github':
-                    cost += ' Content Understanding for documents and images.'
+                cost += ' Content Understanding for images.' if key == 'github' else ' Content Understanding for documents and images.'
                 providers[key] = dict(title=provider['title'], audiences=choices, refresh=['manual'],
                                       access=provider['access'], cost=cost, copies=copies)
             sources, approvals = [], []
             for row in state['sources'].values():
-                if row['owner'] == user.owner and row['audience'] in audiences(row['provider'], actions):
+                if owner_allowed(row, user, actions):
                     sources.append(self.view(row, owner=user))
                 elif (row['owner'] != user.owner and row['status'] == 'Awaiting approval' and row['audience'] == 'group'
                       and 'configure_connectors' in actions):
                     approvals.append(self.view(row, review=True))
             limits = dict(files=ingestion.MAX_FOLDER_FILES, per_file=ingestion.MAX_UPLOAD_BYTES, total=ingestion.MAX_FOLDER_BYTES)
             return dict(offline=False, providers=providers, sources=sources, approvals=approvals, upload_limits=limits,
+                        repository_policy=repository_policy(),
                         scan_required=self.scan_required, delivery_verified=self.delivery_verified(state),
                         requestable=self.requestable(user, actions), location_requests=self.pending_locations(state, user, actions),
                         approved_locations=approved,
@@ -625,11 +647,31 @@ class AzureCatalog:
     def source(self, state, key, revision):
         user, actions = self.access(state)
         row = state['sources'].get(key)
-        if not row or row['owner'] != user.owner or row['audience'] not in audiences(row['provider'], actions):
+        if not row or not owner_allowed(row, user, actions):
             raise unavailable()
         if row['revision'] != revision:
             raise conflict()
         return row
+
+    def import_repository(self, request):
+        with self.transaction(write=True) as state:
+            user, actions = self.access(state)
+            if 'add_personal' not in actions:
+                raise HTTPException(403, 'Personal sources are disabled.')
+            files = [dict(position=position, version=1, path=item.path, size=item.size, digest=item.digest,
+                          blob=item.blob, original_blob=item.original_blob, commit=request.commit, image_kind='document', state='Pending')
+                     for position, item in enumerate(request.files)]
+            self.require_intake(state, 'github', files)
+            key = uuid4().hex
+            name = request.repository.split('/')[1][:72]
+            public_question(name)
+            row = dict(id=key, owner=user.owner, provider='github', status='Awaiting upload', revision=1,
+                       version=1, files=files, name=name, audience='personal', group_id=None, refresh='manual',
+                       scope=UPLOAD, binding=None, approved_by=None, last_success=None, tables=[],
+                       origin=request.model_dump(include={'repository', 'branch', 'folder', 'commit'}))
+            row['approved_scope'] = fingerprint(row, self.groups)
+            state['sources'][key] = row
+            return self.view(row)
 
     def authorize(self, data, *, location=None):
         with self.transaction(write=True) as state:
@@ -675,7 +717,7 @@ class AzureCatalog:
 
     def scope(self, row):
         if (not row['approved_scope'] or row['approved_scope'] != fingerprint(row, self.groups)
-                or row['scope'] not in self.locations(row['provider'], row['owner'])):
+                or not personal_repository(row) and row['scope'] not in self.locations(row['provider'], row['owner'])):
             raise unavailable()
         if row['scope'] != UPLOAD and row['binding'] != self.registry.binding(row['provider'], row['scope'], row['owner']):
             raise unavailable()
@@ -721,6 +763,8 @@ class AzureCatalog:
                     self.retire(state, row)
                     del state['sources'][key]
                     return dict(id=key, status='Disconnected')
+                if personal_repository(row) and action not in ('pause', 'resume'):
+                    raise conflict()
                 if action not in owner_actions(dict(row, scope=UPLOAD) if row['files'] else row):
                     raise conflict()
             if action == 'pause':
@@ -883,8 +927,8 @@ class AzureCatalog:
     def upload_size(self, key, revision, position):
         with self.transaction() as state:
             entry = self.pending(state, key, revision, position)
-            files = state['sources'][key]['files']
-            self.require_intake(state, 'folder', files)
+            row = state['sources'][key]
+            self.require_intake(state, row['provider'], row['files'])
             return entry['size']
 
     def quarantine(self, key, revision, position, data):
@@ -892,11 +936,15 @@ class AzureCatalog:
             entry = self.pending(state, key, revision, position)
             if entry['size'] != len(data) or entry['digest'] != hashlib.sha256(data).hexdigest():
                 raise HTTPException(422, [dict(index=position, reason='content_mismatch')])
+            row = state['sources'][key]
             try:
-                ingestion.check_signature(ingestion.validate_input(entry['path'], data), data)
+                if personal_repository(row):
+                    check_repository_file(entry['path'], data, entry['blob'])
+                else:
+                    ingestion.check_signature(ingestion.validate_input(entry['path'], data), data)
             except ingestion.IngestionError as error:
                 raise HTTPException(422, [dict(index=position, reason=str(error))]) from None
-            receipt = self.require_intake(state, 'folder', [entry])
+            receipt = self.require_intake(state, row['provider'], [entry])
             transfer = self.originals.reserve(state, key, entry['version'], [len(data)])
         ref = self.originals.store(key, entry['version'], data, transfer=transfer)
         try:

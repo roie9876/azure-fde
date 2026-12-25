@@ -355,6 +355,7 @@ class Release(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(any(item.startswith(requirement) for item in spec['requirements']), role == 'gateway')
             self.assertEqual(any('msal-browser.min.js' in name for name in paths), role == 'gateway')
             self.assertEqual(any('azure-ai-contentunderstanding' in name for name in spec['requirements']), role == 'worker')
+            self.assertEqual('graphifyy[terraform]==0.9.133' in spec['requirements'], role == 'worker')
             self.assertNotIn('fde/preview.py', paths)
             self.assertFalse(any(name.startswith(('pilot/', 'hosted/', 'tests/', '.')) for name in paths))
             self.assertEqual({name for name in paths if name.startswith('research/')},

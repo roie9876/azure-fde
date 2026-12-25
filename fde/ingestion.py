@@ -6,7 +6,9 @@ import io
 import os
 import re
 import shutil
+import struct
 import unicodedata
+import zlib
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -39,6 +41,44 @@ IMAGES = {
 
 class IngestionError(Exception):
     """Only a reason code is safe for job status and diagnostics."""
+
+
+class AnalysisThrottled(IngestionError):
+    def __init__(self, headers):
+        super().__init__('analysis_throttled')
+        self.headers = {name.lower(): value for name, value in headers.items()
+                        if name.lower() in ('retry-after', 'retry-after-ms', 'x-ms-retry-after-ms')}
+
+
+def analysis_failure(error, stage):
+    if error.status_code in (401, 403):
+        return IngestionError('analysis_access')
+    response = error.response
+    headers = getattr(response, 'headers', {}) or {}
+    body = {}
+    if response is not None:
+        with suppress(ValueError, TypeError, AttributeError):
+            body = response.json()
+    body = body if isinstance(body, dict) else {}
+    codes = {str(headers.get('x-ms-error-code', '')).lower(), str(getattr(error.error, 'code', '')).lower()}
+    detail = body.get('error')
+    for _ in range(5):
+        if not isinstance(detail, dict):
+            break
+        codes.add(str(detail.get('code', '')).lower())
+        detail = detail.get('innererror') or detail.get('innerError')
+    throttled = error.status_code == 429 or codes.intersection({
+        '429', 'toomanyrequests', 'ratelimitexceeded', 'throttled', 'modelratelimitexceeded', 'modelthrottled',
+        'openairatelimitexceeded', 'requeststhrottled', 'ratelimitreached'})
+    if throttled:
+        if stage != 'poll' or str(body.get('status', '')).lower() == 'failed':
+            return AnalysisThrottled(headers)
+        return IngestionError('analysis_poll_throttled')
+    if error.status_code in (400, 413, 415, 422) or codes.intersection({'invalidcontent', 'invalidrequest', 'invalidimage'}):
+        return IngestionError('analysis_rejected')
+    if error.status_code in (408, 500, 502, 503, 504):
+        return IngestionError('analysis_unavailable')
+    return IngestionError('analysis_failed')
 
 
 @dataclass(frozen=True)
@@ -155,6 +195,48 @@ def pdf_page_count(data):
     if pages > 2000:
         raise IngestionError('pdf_too_large')
     return pages
+
+
+def png_analysis_copy(data):
+    end = b'\x00\x00\x00\x00IEND\xaeB`\x82'
+    if not data.endswith(end[:4]) or not data.startswith(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR') or len(data) < 33:
+        return data
+    width, height, depth, mode, compression, filtering, interlace = struct.unpack('>IIBBBBB', data[16:29])
+    if (not 50 <= width <= 10000 or not 50 <= height <= 10000 or width * height > 16_000_000
+            or depth != 8 or mode not in (2, 6) or compression or filtering or interlace):
+        return data
+    offset = 8
+    broken = None
+    pixels = bytearray()
+    for _ in range(4096):
+        if len(data) - offset < 12:
+            break
+        length, kind = struct.unpack_from('>I4s', data, offset)
+        following = offset + length + 12
+        if following > len(data) or kind not in (b'IHDR', b'iCCP', b'zTXt', b'IDAT'):
+            return data
+        if (kind == b'IHDR' and offset != 8) or (pixels and kind != b'IDAT'):
+            return data
+        if zlib.crc32(data[offset+4:following-4]) != int.from_bytes(data[following-4:following], 'big'):
+            if kind != b'zTXt' or broken is not None:
+                return data
+            broken = offset, following
+        if kind == b'IDAT':
+            pixels.extend(data[offset+8:following-4])
+        offset = following
+    if not broken or not pixels or len(data) - offset != 4:
+        return data
+    stride = width * (3 if mode == 2 else 4) + 1
+    decoder = zlib.decompressobj()
+    try:
+        rows = decoder.decompress(pixels, stride * height + 1)
+    except zlib.error:
+        return data
+    if (not decoder.eof or decoder.unused_data or len(rows) != stride * height
+            or any(value > 4 for value in rows[::stride])):
+        return data
+    start, stop = broken
+    return data[:start] + data[stop:offset] + end
 
 
 def inspect_file(suffix, data):
@@ -309,19 +391,23 @@ class LibraryAnalyzer:
         if media_type == 'text/csv':
             raise IngestionError('structured_input_required')
         analyzer = IMAGE_SEARCH if image_kind == 'photo' else DOCUMENT_SEARCH
+        payload = await asyncio.to_thread(png_analysis_copy, data) if media_type == 'image/png' else data
+        stage = 'preflight'
         try:
             async with asyncio.timeout(600):
                 await self.verify_models(analyzer)
-                poller = await self.client.begin_analyze_binary(analyzer, data, content_type=media_type,
+                stage = 'submit'
+                poller = await self.client.begin_analyze_binary(analyzer, payload, content_type=media_type,
                                                                 processing_location='geography')
+                stage = 'poll'
                 result = await poller.result()
             contents = await asyncio.to_thread(analysis_contents, result, analyzer, pages)
         except HttpResponseError as error:
-            if error.status_code in (401, 403):
-                raise IngestionError('analysis_access') from None
-            raise IngestionError('analysis_failed') from None
-        except (TimeoutError, AzureError):
-            raise IngestionError('analysis_failed') from None
+            raise analysis_failure(error, stage) from None
+        except TimeoutError:
+            raise IngestionError('analysis_timeout') from None
+        except AzureError:
+            raise IngestionError('analysis_unavailable') from None
         except (AttributeError, TypeError, ValueError):
             raise IngestionError('invalid_analysis') from None
         digest = await asyncio.to_thread(hashlib.sha256, data)

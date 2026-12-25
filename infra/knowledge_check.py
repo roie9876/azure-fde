@@ -38,7 +38,7 @@ def runtime_inputs(role):
     if role not in ('gateway', 'worker'):
         raise ValueError('Unknown enterprise role.')
     modules = '''azure_catalog azure_library azure_runtime azure_storage browser external foundry_index gateway
-                 graph_checks identity indexing ingestion library onboarding runtime structured version'''.split()
+                 graph_checks identity indexing ingestion library onboarding repo_graph runtime structured version'''.split()
     files = {f'fde/{name}.py' for name in modules}
     dependencies = set('''aiohttp azure-identity azure-storage-blob defusedxml fastapi httpx openai openpyxl
                           pydantic pyjwt pypdf uvicorn'''.split())
@@ -59,7 +59,7 @@ def runtime_inputs(role):
         dependencies.update({'agent-framework-core', 'agent-framework-openai', 'mcp', 'httpx-sse', 'python-dotenv',
                      'azure-monitor-opentelemetry-exporter', 'opentelemetry-sdk'})
     else:
-        dependencies.add('azure-ai-contentunderstanding')
+        dependencies.update({'azure-ai-contentunderstanding', 'graphifyy'})
     for name in files:
         source(name)
     selected = {}

@@ -11,12 +11,14 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from . import indexing
-from .azure_catalog import conflict, invalidate, verified_copy
+from . import indexing, repo_graph
+from .azure_catalog import conflict, invalidate, personal_repository, verified_copy
+from .external import UNSAFE_TEXT
+from .foundry_index import upload_delay
 from .graph_checks import (available_graphs, graph_binding, graph_container, graph_review, text_archive,
                            text_manifest, topic_comparison)
 from .identity import EnterpriseEntra
-from .ingestion import DOCUMENT_SEARCH, IMAGE_SEARCH, IMAGES, IngestionError, MAX_FOLDER_BYTES, MAX_UPLOAD_BYTES, check_signature, screen_file
+from .ingestion import AnalysisThrottled, DOCUMENT_SEARCH, IMAGE_SEARCH, IMAGES, IngestionError, MAX_FOLDER_BYTES, MAX_UPLOAD_BYTES, check_signature, screen_file
 from .library import Library, unavailable
 from .runtime import now
 from .structured import column_total
@@ -28,6 +30,7 @@ MAX_DISPATCH_ATTEMPTS = 3
 events = logging.getLogger('fde.publication')
 WORKER_REASONS = frozenset({
     'analysis_access', 'analysis_capacity', 'analysis_configuration', 'analysis_failed', 'analyzer_unavailable',
+    'analysis_throttled', 'analysis_poll_throttled', 'analysis_rejected', 'analysis_timeout', 'analysis_unavailable',
     'catalog_unavailable', 'catalog_write_failed', 'clearance_required', 'content_mismatch', 'empty_analysis',
     'embedding_access', 'embedding_deployment', 'embedding_rejected', 'embedding_throttled', 'embedding_unavailable',
     'incomplete_analysis', 'incomplete_chunk', 'incomplete_embeddings', 'index_capacity', 'index_retry_limit',
@@ -58,7 +61,7 @@ def active(catalog, state, job, stages, *, lease=None):
     return row, scope
 
 
-def fail(catalog, job, reason, *, lease=None, stage='queue'):
+def fail(catalog, job, reason, *, lease=None, stage='queue', position=None):
     with catalog.transaction(write=True) as state:
         row = next((item for item in state['sources'].values() if item.get('job') == job), None)
         if not job or not row:
@@ -70,7 +73,9 @@ def fail(catalog, job, reason, *, lease=None, stage='queue'):
             return
         row.pop('dispatch', None)
         row.update(status='Processing failed', revision=row['revision']+1, job=None, last_success=None)
-        row['files'][0]['reason'] = reason
+        row['files'][position if position is not None else 0]['reason'] = reason
+        if position is not None:
+            row['failed_position'] = position
     events.warning('publication stage=%s status=failed reason=%s', stage, reason)
 
 
@@ -86,13 +91,14 @@ def snapshot(analysis, row, scope):
         records.extend(indexing.documents(scope, entry, evidence))
         if len(records) > indexing.MAX_CHUNKS:
             raise IngestionError('index_capacity')
-    return saved['files'], records
+    return saved, records
 
 
 class IngestionWorker:
     def __init__(self, catalog, analysis, index, analyzer_factory, topic):
         self.catalog, self.analysis, self.index = catalog, analysis, index
         self.analyzer_factory, self.topic = analyzer_factory, topic
+        self.repository_images = asyncio.Semaphore(1)
         self.polled = {}
         self.busy_until = 0
 
@@ -163,8 +169,35 @@ class IngestionWorker:
         if row['provider'] == 'github':
             if not await scan(original) or not re.fullmatch('[a-f0-9]{40}', entry.get('commit') or ''):
                 raise IngestionError('clearance_required')
+            if entry['path'].lower().endswith(tuple(IMAGES)):
+                async with self.repository_images:
+                    for attempt in range(3):
+                        if not await scan(original):
+                            raise IngestionError('clearance_required')
+                        try:
+                            evidence = await indexing.extract(self.analyzer_factory(scan), scope, dict(entry, original=original),
+                                                              scan_required=self.catalog.scan_required)
+                            return dict(evidence, digest=entry['digest'], revision_commit=entry['commit'])
+                        except AnalysisThrottled as error:
+                            if attempt == 2:
+                                raise
+                            try:
+                                delay = max(20 * 2**attempt, upload_delay(error.headers, attempt))
+                            except IngestionError:
+                                raise error from None
+                            if time()+delay >= min(row['lease'], row['deadline']):
+                                raise
+                            events.warning('publication stage=extraction status=retrying reason=analysis_throttled delay_seconds=%.3f', delay)
+                            await asyncio.sleep(delay)
+            if entry['path'].lower().endswith('.drawio'):
+                pages = await asyncio.to_thread(repo_graph.diagram_pages, original)
+                if any(UNSAFE_TEXT.search(page['text']) for page in pages):
+                    raise IngestionError('restricted_repository_content')
+                return dict(digest=entry['digest'], analyzer='drawio', api_version='v1', revision_commit=entry['commit'],
+                            diagram_pages=pages, tables=[], contents=[])
             return dict(digest=entry['digest'], analyzer='github-declaration', api_version='v1',
-                        commit=entry['commit'], text=original.decode('utf-8'), tables=[], contents=[])
+                        commit=entry['commit'], text=original.decode('utf-8'), redacted=bool(entry.get('original_blob')),
+                        tables=[], contents=[])
         if entry['path'].lower().endswith('.csv'):
             await screen_file(entry['path'], original, scan)
         analyzer = self.analyzer_factory(scan)
@@ -189,13 +222,38 @@ class IngestionWorker:
         lease = row['lease']
         self.busy_until = lease
         stage = 'extraction'
+        failed_position = None
         try:
             async with asyncio.timeout(840):
                 if not row.get('analysis'):
                     events.info('publication stage=extraction status=started')
-                    files = [await self.extract(row, scope, entry) for entry in row['files']]
+                    files = []
+                    if row['provider'] == 'github':
+                        for offset in range(0, len(row['files']), 3):
+                            batch = row['files'][offset:offset+3]
+                            results = await asyncio.gather(*(self.extract(row, scope, entry) for entry in batch),
+                                                           return_exceptions=True)
+                            for entry, result in zip(batch, results, strict=True):
+                                if isinstance(result, BaseException):
+                                    failed_position = entry['position']
+                                    raise result
+                                files.append(result)
+                    else:
+                        files = [await self.extract(row, scope, entry) for entry in row['files']]
+                    saved = dict(scope=scope.name, files=files)
+                    if row['provider'] == 'github':
+                        try:
+                            graph = await asyncio.to_thread(repo_graph.build, scope, row['files'], files)
+                            if graph and graph['links']:
+                                saved['graphify'] = graph
+                                events.info('publication stage=graphify links=%d', len(graph['links']))
+                        except Exception:
+                            events.warning('publication stage=graphify status=unavailable')
                     stage = 'analysis_store'
-                    payload = json.dumps(dict(scope=scope.name, files=files), allow_nan=False, separators=(',', ':')).encode()
+                    payload = json.dumps(saved, allow_nan=False, separators=(',', ':')).encode()
+                    if len(payload) > MAX_ANALYSIS and saved.pop('graphify', None):
+                        events.warning('publication stage=graphify status=capacity')
+                        payload = json.dumps(saved, allow_nan=False, separators=(',', ':')).encode()
                     if len(payload) > MAX_ANALYSIS:
                         raise IngestionError('analysis_capacity')
                     transfer = await asyncio.to_thread(self.reserve_analysis, job, len(payload), lease)
@@ -227,7 +285,7 @@ class IngestionWorker:
             reason = code if code in WORKER_REASONS else stage + '_failed'
             if reason.startswith('embedding_') or reason == 'incomplete_embeddings':
                 stage = 'embedding'
-            await asyncio.to_thread(fail, self.catalog, job, reason, lease=lease, stage=stage)
+            await asyncio.to_thread(fail, self.catalog, job, reason, lease=lease, stage=stage, position=failed_position)
         finally:
             self.busy_until = 0
 
@@ -351,6 +409,7 @@ class AzureLibrary:
                            and row.get('analysis') and row.get('index') == scope.name and row.get('published_scope') == asdict(scope))
             for entry in row['files']:
                 entry.pop('reason', None)
+            row.pop('failed_position', None)
             row.update(job=uuid4().hex, status='Verifying' if verify_only else 'Analyzing', revision=row['revision']+1, lease=0,
                        index=scope.name, published_scope=asdict(scope), deadline=int(time())+3600)
             if verify_only:
@@ -406,7 +465,8 @@ class AzureLibrary:
     def verification(self, job):
         with self.catalog.transaction() as state:
             row, scope = active(self.catalog, state, job, ('Verifying',))
-        return scope, *snapshot(self.analysis, row, scope)
+        saved, records = snapshot(self.analysis, row, scope)
+        return scope, saved['files'], records
 
     def ready(self, job, metadata, counts):
         with self.catalog.transaction(write=True) as state:
@@ -671,16 +731,23 @@ class AzureLibrary:
             self.resolve(user, selection)
         return documents, originals
 
-    def evidence(self, user, key, revision, hits=None, calculation=None):
+    def evidence(self, user, key, revision, hits=None, calculation=None, *, expand_code=False):
         with self.catalog.transaction() as state:
             row, scope = self.catalog.authorized(state, user, key, revision)
-            repository = self.catalog.registry.approved[row['scope']] if row['provider'] == 'github' else None
-        files, records = snapshot(self.analysis, row, scope)
+            personal = personal_repository(row)
+            repository = self.catalog.registry.approved[row['scope']] if row['provider'] == 'github' and not personal else None
+        saved, records = snapshot(self.analysis, row, scope)
+        files = saved['files']
         by_id = {record['id']: record for record in records}
         if hits is None:
             hits = [records[0]['id']]
         if not set(hits) <= by_id.keys():
             raise IngestionError('unverified_reference')
+        related = set()
+        if (repository or personal) and expand_code and not calculation and (graph := saved.get('graphify')):
+            if any(entry['commit'] != graph['commit'] for entry in row['files']):
+                raise IngestionError('stale_graph')
+            hits, related = repo_graph.expand(graph, hits, by_id)
         common = dict(name=row['name'], source=key, version=scope.version, revision=revision, updated=row['last_success'])
         result = []
         if calculation:
@@ -702,9 +769,15 @@ class AzureLibrary:
                                    analyzer=files[position]['analyzer'], api_version=files[position]['api_version']))
                 if repository:
                     origin = row['origin'][position]
-                    if origin['path'] != result[-1]['path'] or record['kind'] != 'declaration':
+                    evidence = files[position]
+                    commit = evidence.get('revision_commit') or evidence.get('commit')
+                    if origin['path'] != result[-1]['path'] or commit != origin['commit']:
                         raise IngestionError('unverified_reference')
                     result[-1]['url'] = repository.permalink(origin, record['location'])
+                if personal:
+                    result[-1]['analyzer'] = 'Personal GitHub snapshot'
+                if hit in related:
+                    result[-1]['retrieval'] = 'graphify'
         self.resolve(user, {key: revision})
         return result
 
@@ -724,7 +797,7 @@ class AzureLibrary:
                         hits = await self.index.retrieve(scope, question, acl=scope.acl, source=key,
                             authorize=lambda: asyncio.to_thread(self.resolve, user, {key:revision}))
                         total = calculation if calculation and calculation.source == key else None
-                        return await asyncio.to_thread(self.evidence, user, key, revision, hits, total)
+                        return await asyncio.to_thread(self.evidence, user, key, revision, hits, total, expand_code=True)
                 except HTTPException:
                     raise
                 except Exception:

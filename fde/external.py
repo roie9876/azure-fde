@@ -14,7 +14,7 @@ from uuid import UUID
 import httpx
 import jwt
 from azure.identity import OnBehalfOfCredential
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 from . import ingestion
 from .identity import current_user
@@ -24,6 +24,12 @@ from .ingestion import IngestionError
 
 GRAPH = 'https://graph.microsoft.com/v1.0'
 GITHUB = 'https://api.github.com'
+ROOT_QUERY = '''query Root($owner: String!, $name: String!, $ref: String!) {
+    repository(owner: $owner, name: $name, followRenames: false) {
+        databaseId
+        ref(qualifiedName: $ref) { target { __typename oid ... on Commit { tree { __typename oid } } } }
+    }
+}'''
 FOLDER_QUERY = '''query Folder($owner: String!, $name: String!, $ref: String!, $expression: String!) {
     repository(owner: $owner, name: $name, followRenames: false) {
         databaseId
@@ -35,13 +41,39 @@ EXCHANGE = 'api://AzureADTokenExchange/.default'
 SESSION = ContextVar('fde_external_reader', default=None)
 MAX_ITEMS = 100
 MAX_DRIVE_PAGES = 8
+MAX_REPO_FILES = 500
+MAX_REPO_BYTES = 128 * 1024 * 1024
 DriveHost = Annotated[str, Field(pattern=r'^[a-z0-9-]+\.sharepoint\.com$')]
 DriveId = Annotated[str, Field(pattern=r'^[\w!-]{1,200}$')]
 SiteUrl = Annotated[str, Field(max_length=280, pattern=r'^https://[a-z0-9-]+\.sharepoint\.com/(sites|teams)/[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}/?$')]
-TEXT = {'.md', '.txt', '.py', '.ts', '.js', '.bicep', '.tf', '.yaml', '.yml'}
-UNSAFE_PATH = re.compile(r'(?i)(?:^|[/._-])(?:secrets?|credentials?|passwords?|tokens?|private|state|tfstate|env|keys?)(?:[/._-]|$)')
+REPO_TYPES = {
+    'Code': 'py js ts jsx tsx mjs cjs cs fs vb java kt kts go rs rb php c h cpp hpp cc swift scala lua dart vue svelte sql',
+    'Scripts': 'sh bash zsh ps1 psm1 psd1 cmd bat',
+    'Infrastructure': 'bicep bicepparam tf hcl yaml yml json jsonc xml csproj fsproj vbproj props targets toml ini conf dockerfile',
+    'Documentation': 'md mdx txt rst adoc html htm jsonl',
+}
+REPO_NAMES = ('dockerfile', 'containerfile', 'makefile', 'license', 'readme', 'cmakelists.txt')
+TEXT = {'.'+extension for extensions in REPO_TYPES.values() for extension in extensions.split()}
+UNSAFE_PATH = re.compile(r'(?:^|[/._-])(?:secrets?|credentials?|passwords?|tokens?|state|tfstate|env|keys?|private[_-]?keys?|id_rsa|id_ed25519|tfvars)(?:[/._-]|$)|(?:^|/)private(?:/|\.|$)', re.I)
+BUILD_PATH = re.compile(r'(?:^|/)(?:node_modules|vendor|dist|build|bin|obj|target|coverage|__pycache__|venv|out)/|(?:^|/)(?:package-lock|composer\.lock|yarn\.lock|pnpm-lock)\b|\.(?:min|generated|g)\.(?:js|ts|cs)$', re.I)
+
+
+def repository_file(path):
+    name = PurePosixPath(path)
+    return (not UNSAFE_PATH.search(path) and not BUILD_PATH.search(path)
+            and not any(part.startswith('.') for part in path.split('/'))
+            and (name.suffix.lower() in TEXT or name.name.lower() in REPO_NAMES
+                 or name.suffix.lower() in ingestion.IMAGES or name.suffix.lower() == '.drawio'))
+
+
 UNSAFE_TEXT = re.compile(r'(?i)-----BEGIN [^\n]*KEY|\b(?:password|clientsecret|secret|token|accountkey|api[_-]?key)\s*[:=]|'
                          r'\bbearer\s+\S+|[?&]sig=|\b(?:gh[pousr]_|github_pat_|AKIA)[A-Za-z0-9_]{12,}')
+
+
+def repository_policy():
+    return dict(types={**REPO_TYPES, 'Diagrams':'drawio', 'Images':' '.join(ext[1:] for ext in ingestion.IMAGES)},
+                names=REPO_NAMES, sensitive=UNSAFE_PATH.pattern, generated=BUILD_PATH.pattern,
+                restricted=UNSAFE_TEXT.pattern.removeprefix('(?i)'), files=MAX_REPO_FILES, total=MAX_REPO_BYTES)
 
 
 class Location(BaseModel):
@@ -110,7 +142,7 @@ class RepositoryLocation(Location):
     repository_id: int = Field(gt=0)
     installation: int = Field(gt=0)
     branch: RepositoryBranch
-    folder: RepositoryFolder
+    folder: RepositoryFolder | Literal['/']
     readers: dict[str, int] = Field(min_length=1)
 
     @model_validator(mode='after')
@@ -123,13 +155,20 @@ class RepositoryLocation(Location):
         return self
 
     def permalink(self, origin, location):
-        match = re.fullmatch(r'([a-f0-9]{40}) (L[1-9][0-9]*-L[1-9][0-9]*) \(declared, not deployed\)', location)
         path = origin['path']
-        if not match or match[1] != origin['commit'] or not path.startswith(self.folder+'/'):
+        commit = origin['commit']
+        if not re.fullmatch('[a-f0-9]{40}', commit) or (self.folder != '/' and not path.startswith(self.folder+'/')):
             raise IngestionError('unverified_reference')
         for segment in path.split('/'):
             validate_name(segment)
-        return f'https://github.com/{self.repository}/blob/{match[1]}/{quote(path, safe="/")}#{match[2]}'
+        url = f'https://github.com/{self.repository}/blob/{commit}/{quote(path, safe="/")}'
+        suffix = PurePosixPath(path).suffix.lower()
+        if suffix in ingestion.IMAGES or suffix == '.drawio':
+            return url
+        match = re.fullmatch(r'([a-f0-9]{40}) (L[1-9][0-9]*-L[1-9][0-9]*) \(declared, not deployed\)', location)
+        if not match or match[1] != commit:
+            raise IngestionError('unverified_reference')
+        return url+'#'+match[2]
 
 
 class ConnectorTrust(BaseModel):
@@ -196,9 +235,65 @@ class RepositoryLookup(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     provider: Literal['github']
     repository: RepositoryName = Field(max_length=141)
-    branch: RepositoryBranch
-    folder: RepositoryFolder
+    branch: RepositoryBranch | None = None
+    folder: RepositoryFolder | Literal['/']
     reviewed: bool
+
+    @field_validator('repository', mode='before')
+    @classmethod
+    def repository_url(cls, value):
+        if isinstance(value, str) and value.startswith('https://github.com/'):
+            return value.removeprefix('https://github.com/').removesuffix('/').removesuffix('.git')
+        return value
+
+
+class SnapshotFile(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    path: str = Field(min_length=1, max_length=1024)
+    size: int = Field(gt=0, le=ingestion.MAX_UPLOAD_BYTES)
+    digest: str = Field(pattern=r'^[0-9a-f]{64}$')
+    blob: str = Field(pattern=r'^[0-9a-f]{40}$')
+    original_blob: str | None = Field(default=None, pattern=r'^[0-9a-f]{40}$')
+
+
+class PersonalRepository(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    repository: RepositoryName = Field(max_length=141)
+    branch: RepositoryBranch
+    folder: RepositoryFolder | Literal['/']
+    commit: str = Field(pattern=r'^[0-9a-f]{40}$')
+    files: list[SnapshotFile] = Field(min_length=1, max_length=MAX_REPO_FILES)
+    synthetic: Literal[True]
+    reviewed: Literal[True]
+
+    @model_validator(mode='after')
+    def validate_files(self):
+        try:
+            ExternalSources.check_items([item.model_dump() for item in self.files], repository=True)
+            for item in self.files:
+                if (self.folder != '/' and not item.path.startswith(self.folder+'/')) or not repository_file(item.path):
+                    raise ValueError('invalid_repository_path')
+                for part in item.path.split('/'):
+                    if part.startswith('.') or validate_name(part) != part:
+                        raise ValueError('invalid_repository_path')
+        except IngestionError:
+            raise ValueError('invalid_repository_manifest') from None
+        return self
+
+
+def check_repository_file(path, data, expected):
+    blob = hashlib.sha1(f'blob {len(data)}\0'.encode('ascii'))
+    blob.update(data)
+    if blob.hexdigest() != expected:
+        raise IngestionError('content_mismatch')
+    if PurePosixPath(path).suffix.lower() in ingestion.IMAGES:
+        ingestion.check_signature(ingestion.validate_input(path, data), data)
+        return
+    try:
+        if b'\0' in data or not data.strip() or UNSAFE_TEXT.search(data.decode('utf-8')):
+            raise IngestionError('restricted_repository_content')
+    except UnicodeDecodeError:
+        raise IngestionError('restricted_repository_content') from None
 
 
 LocationLookup = Annotated[DriveLookup | RepositoryLookup, Field(discriminator='provider')]
@@ -549,9 +644,11 @@ class ExternalSources:
         return result
 
     @staticmethod
-    def check_items(items, expected=None):
-        if (len(items) > ingestion.MAX_FOLDER_FILES or any(not 0 < item['size'] <= ingestion.MAX_UPLOAD_BYTES
-                or len(item['path']) > 1024 for item in items) or sum(item['size'] for item in items) > ingestion.MAX_FOLDER_BYTES
+    def check_items(items, expected=None, *, repository=False):
+        count = MAX_REPO_FILES if repository else ingestion.MAX_FOLDER_FILES
+        total = MAX_REPO_BYTES if repository else ingestion.MAX_FOLDER_BYTES
+        if (len(items) > count or any(not 0 < item['size'] <= ingestion.MAX_UPLOAD_BYTES
+                or len(item['path']) > 1024 for item in items) or sum(item['size'] for item in items) > total
                 or len({item['path'].casefold() for item in items}) != len(items)):
             raise IngestionError('invalid_source_manifest')
         items.sort(key=lambda item: item['path'])
@@ -594,23 +691,30 @@ class ExternalSources:
 
     def github_head(self, location, headers, repository_id):
         repo = f'{GITHUB}/repos/{location.repository}'
-        if checked_json(self.client.get(repo, headers=headers, follow_redirects=False))['id'] != repository_id:
+        metadata = checked_json(self.client.get(repo, headers=headers, follow_redirects=False))
+        if metadata['id'] != repository_id:
             raise IngestionError('repository_changed')
+        if location.branch is None:
+            default = TypeAdapter(RepositoryBranch).validate_python(metadata.get('default_branch'), strict=True)
+            location = location.model_copy(update={'branch':default})
         branch = checked_json(self.client.get(repo+'/git/ref/heads/'+quote(location.branch, safe='/'), headers=headers, follow_redirects=False))
         target = branch.get('object') or {}
         commit = target.get('sha', '')
         if (branch.get('ref') != 'refs/heads/'+location.branch or target.get('type') != 'commit'
                 or not re.fullmatch('[a-f0-9]{40}', commit)):
             raise IngestionError('invalid_commit')
-        return commit
+        return location, commit
 
     def github_folder(self, location, user, headers, repository_id, commit):
         if user.expires <= time():
             raise IngestionError('source_access_required')
         owner, name = location.repository.split('/')
-        variables = dict(owner=owner, name=name, ref='refs/heads/'+location.branch, expression=commit+':'+location.folder)
+        root = location.folder == '/'
+        variables = dict(owner=owner, name=name, ref='refs/heads/'+location.branch)
+        if not root:
+            variables['expression'] = commit+':'+location.folder
         response = self.client.post(GITHUB+'/graphql', headers={**headers, 'Accept':'application/json'},
-                                    json=dict(query=FOLDER_QUERY, variables=variables), follow_redirects=False)
+                                    json=dict(query=ROOT_QUERY if root else FOLDER_QUERY, variables=variables), follow_redirects=False)
         result = checked_json(response)
         data = result.get('data')
         repository = data.get('repository') if isinstance(data, dict) else None
@@ -618,9 +722,10 @@ class ExternalSources:
                 or type(repository.get('databaseId')) is not int or repository['databaseId'] != repository_id):
             raise IngestionError('invalid_tree')
         reference = repository.get('ref')
-        if not isinstance(reference, dict) or reference.get('target') != {'__typename':'Commit', 'oid':commit}:
+        target = reference.get('target') if isinstance(reference, dict) else None
+        if not isinstance(target, dict) or target.get('__typename') != 'Commit' or target.get('oid') != commit:
             raise IngestionError('source_changed')
-        folder = repository.get('object')
+        folder = target.get('tree') if root else repository.get('object')
         if (not isinstance(folder, dict) or folder.get('__typename') != 'Tree' or not isinstance(folder.get('oid'), str)
                 or not re.fullmatch('[a-f0-9]{40}', folder['oid'])):
             raise IngestionError('invalid_tree')
@@ -633,7 +738,7 @@ class ExternalSources:
             raise IngestionError('source_access_required')
         number = self.trust.github_users.get(user.owner.split(':')[-1])
         headers, repository_id = self.github_access(request.repository, self.trust.github_installation, number, user)
-        commit = self.github_head(request, headers, repository_id)
+        request, commit = self.github_head(request, headers, repository_id)
         tree = self.github_folder(request, user, headers, repository_id, commit)
         return dict(repository=request.repository, repository_id=repository_id, installation=self.trust.github_installation,
                     branch=request.branch, folder=request.folder, git=dict(commit=commit, tree=tree))
@@ -643,7 +748,7 @@ class ExternalSources:
         headers, repository_id = self.github_access(location.repository, location.installation, number, user,
                                                     repository_id=location.repository_id)
         repo = f'{GITHUB}/repos/{location.repository}'
-        commit = self.github_head(location, headers, repository_id)
+        location, commit = self.github_head(location, headers, repository_id)
         if expected and any(item.get('commit') != commit for item in expected):
             raise IngestionError('source_changed')
         root = self.github_folder(location, user, headers, repository_id, commit)
@@ -654,15 +759,15 @@ class ExternalSources:
         result = []
         for item in tree['tree']:
             path = item['path']
-            if (item.get('mode') not in ('100644', '100755') or item['type'] != 'blob'
-                    or PurePosixPath(path).suffix.lower() not in TEXT or UNSAFE_PATH.search(path)
-                    or any(part.startswith('.') for part in path.split('/'))):
+            if item['type'] != 'blob' or item.get('mode') not in ('100644', '100755') or not repository_file(path) or not item.get('size'):
                 continue
-            relative = location.folder + '/' + '/'.join(validate_name(part) for part in path.split('/'))
+            relative = '/'.join(validate_name(part) for part in path.split('/'))
+            if location.folder != '/':
+                relative = location.folder + '/' + relative
             if not re.fullmatch('[a-f0-9]{40}', item['sha']):
                 raise IngestionError('invalid_tree')
             result.append(dict(id=item['sha'], path=relative, size=item['size'], commit=commit))
-        self.check_items(result, expected)
+        self.check_items(result, expected, repository=True)
         if download:
             for item in result:
                 if authorize:
@@ -671,12 +776,7 @@ class ExternalSources:
                     raise IngestionError('source_access_required')
                 data = bounded_bytes(self.client, repo+'/git/blobs/'+item['id'], item['size'],
                                      {**headers, 'Accept': 'application/vnd.github.raw+json'})
-                blob = hashlib.sha1(f'blob {len(data)}\0'.encode('ascii'))
-                blob.update(data)
-                if blob.hexdigest() != item['id']:
-                    raise IngestionError('content_mismatch')
-                if b'\0' in data or UNSAFE_TEXT.search(data.decode('utf-8')):
-                    raise IngestionError('restricted_repository_content')
+                check_repository_file(item['path'], data, item['id'])
                 item['data'] = data
         if user.expires <= time():
             raise IngestionError('source_access_required')

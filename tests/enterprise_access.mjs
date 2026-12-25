@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
@@ -37,6 +37,206 @@ async function workspace(context) {
     await page.goto(origin);
     return page;
 }
+
+test('personal GitHub import needs no publisher and never sends GitHub credentials to FDE', async context => {
+    const page = await workspace(context);
+    const get = id => page.locator('#' + id);
+    const issues = [];
+    page.on('pageerror', error => issues.push(error.message));
+    await page.evaluate(() => {
+        const client = msal.PublicClientApplication.prototype;
+        client.loginPopup = async () => ({ account: { name: 'Synthetic user' } });
+        client.acquireTokenSilent = async () => ({ accessToken: 'synthetic' });
+    });
+    const commit = 'a'.repeat(40), tree = 'b'.repeat(40);
+    const body = 'def save(): return 42\npassword=fixture\n';
+    const blob = createHash('sha1').update(`blob ${body.length}\0${body}`).digest('hex');
+    const sources = [];
+    const sent = [];
+    let paused = true;
+    let interrupted = true;
+    let downloads = 0;
+    let authenticated = false;
+    await page.route('https://raw.githubusercontent.com/**', route => {
+        downloads++;
+        if (authenticated || route.request().headers().authorization || !route.request().url().endsWith('/'+commit+'/src/app.py')) issues.push('Unexpected public raw file request');
+        return route.fulfill({ headers: { 'access-control-allow-origin': origin }, body });
+    });
+    await page.route('https://api.github.com/**', route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        if (request.method() === 'OPTIONS') return route.fulfill({ headers: { 'access-control-allow-origin': origin,
+            'access-control-allow-headers': 'authorization, accept', 'access-control-allow-methods': 'GET' } });
+        if (request.headers().authorization !== (authenticated ? 'Bearer github_pat_mock' : undefined)) issues.push('Wrong GitHub authorization');
+        const headers = { 'access-control-allow-origin': origin };
+        if (url.pathname.endsWith('/demo')) return route.fulfill({ headers, json: { default_branch: 'trunk' } });
+        if (url.pathname.endsWith('/branches/trunk')) return route.fulfill({ headers, json: { name: 'trunk', commit: { sha: commit, commit: { tree: { sha: tree } } } } });
+        if (url.pathname.endsWith('/trees/' + tree)) return route.fulfill({ headers, json: { truncated: false, sha: tree,
+            tree: ['src/app.py', 'src/secret.py', '.env', 'README.md', 'app.exe', 'build/app.py'].map(path => ({ type: 'blob', mode: '100644', path, size: body.length, sha: blob })) } });
+        if (url.pathname.endsWith('/blobs/' + blob)) return route.fulfill({ headers, body });
+        return route.abort();
+    });
+    await page.route('**/api/**', route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        if (JSON.stringify([request.headers(), request.postData(), request.url()]).includes('github_pat_')) issues.push('GitHub credential reached FDE');
+        if (path === '/api/session') return route.fulfill({ json: { offline: false, roles: ['FDE.Admin', 'FDE.User'], permissions: ['ask','add_personal','configure_connectors'] } });
+        if (path === '/api/knowledge/policy') return route.fulfill({ json: { personal_sources: true } });
+        if (path === '/api/knowledge/locations') return route.fulfill({ json: { trust: {}, locations: [] } });
+        if (path === '/api/chat') return route.fulfill({ json: { topics: [], collections: [], libraries: [] } });
+        if (path === '/api/knowledge') return route.fulfill({ json: { sources, approvals: [], requestable: {}, scan_required: false,
+            intake: { online: true, ingestion: true, documents: true }, upload_limits: { files: 100, total: 33554432, per_file: 16777216 },
+            repository_policy: { types: { Code: 'py', Documentation: 'md' }, names: [], sensitive: 'secret', generated: 'build/', restricted: 'password=', files: 500, total: 134217728 },
+            providers: { folder: { title: 'Files', audiences: ['personal'] }, github: { title: 'GitHub', audiences: [] } } } });
+        if (path.endsWith('/github/snapshots')) {
+            if (paused) {
+                paused = false;
+                return route.fulfill({ status: 503, json: { detail: 'Upload paused.' } });
+            }
+            const data = request.postDataJSON();
+            sent.push(data);
+            sources.push({ id: randomUUID(), provider: 'github', revision: 1, audience: 'personal', name: 'demo', scope: 'folder-upload',
+                locations: { 'folder-upload': 'Personal GitHub snapshot' }, folder: { version: 1, count: 1, size: body.length },
+                files: data.files.map(item => ({ ...item, position: 0, state: 'Pending' })), actions: ['disconnect'], status: 'Awaiting upload' });
+            return route.fulfill({ status: 201, json: sources.at(-1) });
+        }
+        if (path.endsWith('/files/0')) {
+            if (interrupted) {
+                interrupted = false;
+                return route.fulfill({ status: 503, json: {} });
+            }
+            if (request.postData() !== 'def save(): return 42\n\n') issues.push('Unexpected upload');
+            const source = sources.at(-1);
+            source.files[0].state = 'Uploaded';
+            source.status = 'Ready to process';
+            source.revision++;
+            return route.fulfill({ json: source });
+        }
+        if (path.endsWith('/publish')) {
+            const source = sources.at(-1);
+            const data = request.postDataJSON();
+            if (!path.endsWith(`/${source.id}/publish`) || data.revision !== source.revision || !data.reviewed)
+                issues.push('Incorrect publication request');
+            source.revision++;
+            if (source.status === 'Ready to process') {
+                source.status = 'Processing failed';
+                source.failed_position = 1;
+                source.files.push({ path: 'figures/network.png', position: 1, size: 555, state: 'Uploaded', reason: 'analysis_throttled' });
+                source.folder.count = 2;
+            } else {
+                source.status = 'Analyzing';
+                delete source.failed_position;
+                delete source.files[1].reason;
+            }
+            return route.fulfill({ json: source });
+        }
+        return route.fulfill({ json: [] });
+    });
+    await get('signin').click();
+    await get('knowledge-tab').click();
+    for (const width of [1440, 390]) {
+        authenticated = width === 390;
+        await page.setViewportSize({ width, height: 850 });
+        await get('add-source').click();
+        await page.locator('input[name=provider][value=github]').check();
+        await get('repo-url').fill('https://github.com/example/demo');
+        if (authenticated) {
+            await get('repo-auth').check();
+            await get('repo-key').fill('github_pat_mock');
+        }
+        await get('next').click();
+        await get('repo-review').waitFor();
+        assert.match(await get('repo-count').innerText(), /6 discovered \/ 2 of 2 supported/);
+        assert.equal(await get('repo-skip-count').textContent(), '1 unsupported / 3 excluded');
+        await get('repo-group-0').uncheck();
+        assert.equal(await get('repo-file-0').isChecked(), false);
+        await get('repo-all').check();
+        await get('repo-file-1').uncheck();
+        await get('repo-consent').check();
+        assert.ok(await get('setup-fields').evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1));
+        await get('next').click();
+        await get('repo-screening').waitFor();
+        assert.match(await get('repo-omissions').innerText(), /src\/app.py: 1 line omitted/);
+        assert.equal(await get('next').innerText(), 'Upload 1 file');
+        assert.equal(await get('repo-key').inputValue(), '');
+        assert.equal(sent.length, authenticated ? 1 : 0);
+        await get('next').click();
+        if (!authenticated) {
+            await get('setup-message').filter({ hasText: 'Import paused' }).waitFor();
+            assert.equal(await get('repo-screening').isVisible(), true);
+            assert.equal(await get('repo-file-1').isChecked(), false);
+            assert.equal(sent.length, 0);
+            await get('next').click();
+            await get('setup-message').filter({ hasText: 'remaining' }).waitFor();
+            assert.equal(await get('next').innerText(), 'Resume upload');
+            assert.equal(sent.length, 1);
+            await get('copy-files').check();
+            await get('next').click();
+        }
+        await get('next').filter({ hasText: 'Publish library' }).waitFor();
+        assert.equal(await get('repo-key').inputValue(), '');
+        assert.deepEqual(sent.at(-1).files.map(item => item.path), ['src/app.py']);
+        assert.equal(sent.at(-1).commit, commit);
+        assert.equal(sent.at(-1).files[0].original_blob, blob);
+        assert.notEqual(sent.at(-1).files[0].blob, blob);
+        await get('reviewed').check();
+        await get('next').click();
+        const row = page.locator('#sources .source').filter({ hasText: 'figures/network.png: Content Understanding or its model reached a rate limit' });
+        await row.waitFor({ timeout: 5000 });
+        await get('close-setup').click();
+        await row.getByRole('button', { name: 'Manage: demo' }).click({ timeout: 5000 });
+        assert.equal(await get('next').innerText(), 'Retry publication');
+        await get('reviewed').check();
+        await get('next').click();
+        await row.waitFor({ state: 'detached', timeout: 5000 });
+        assert.equal(sources.at(-1).status, 'Analyzing');
+        await get('close-setup').click();
+    }
+    assert.equal(sent.length, 2);
+    assert.equal(downloads, 1);
+    assert.deepEqual(issues, []);
+});
+
+test('Add source requests a GitHub root before the first approval', async context => {
+    const page = await workspace(context);
+    const requests = [];
+    await page.evaluate(() => {
+        const client = msal.PublicClientApplication.prototype;
+        client.loginPopup = async () => ({ account: { name: 'Synthetic publisher' } });
+        client.acquireTokenSilent = async () => ({ accessToken: 'synthetic' });
+    });
+    await page.route('**/api/**', route => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === '/api/session') return route.fulfill({ json: { offline: false, roles: ['FDE.KnowledgeManager'], permissions: ['publish_shared'] } });
+        if (path === '/api/knowledge') return route.fulfill({ json: { sources: [], approvals: [], requestable: { github: 123 },
+            providers: { github: { title: 'GitHub', access: 'Read only', audiences: [] } } } });
+        requests.push([path, route.request().postDataJSON()]);
+        if (path.endsWith('/resolve')) return route.fulfill({ json: { snapshot: 'a'.repeat(64), target: {
+            repository: 'example/demo', folder: '/', branch: 'release', git: { commit: 'a'.repeat(40) } } } });
+        if (path.endsWith('/requests')) return route.fulfill({ status: 201, json: {} });
+        return route.abort();
+    });
+    await page.locator('#signin').click();
+    await page.locator('#add-source').click();
+    await page.locator('#next').click();
+    const repo = 'https://github.com/example/demo';
+    await page.locator('#proposal-repo').fill(repo);
+    await page.getByText('Whole repository', { exact: true }).click();
+    assert.equal(await page.locator('#proposal-path').isDisabled(), true);
+    await page.locator('#proposal-lookup').check();
+    await page.locator('#proposal-next').click();
+    await page.locator('#proposal-review').waitFor();
+    assert.match(await page.locator('#proposal-summary').innerText(), /release/);
+    await page.setViewportSize({ width: 320, height: 740 });
+    assert.ok(await page.locator('#proposal-fields').evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1));
+    await page.locator('#proposal-reviewed').check();
+    await page.locator('#proposal-next').click();
+    await page.locator('#proposal-dialog').waitFor({ state: 'hidden' });
+    assert.deepEqual(requests.map(([path]) => path), ['/api/knowledge/locations/resolve', '/api/knowledge/locations/requests']);
+    assert.deepEqual(requests[0][1], { provider: 'github', reviewed: true, repository: repo, folder: '/' });
+    assert.deepEqual(requests[1][1].lookup, requests[0][1]);
+    assert.equal(requests[1][1].title, 'demo');
+});
 
 test('automatic public research needs no picker and keeps private drafts isolated', async context => {
     const page = await workspace(context);

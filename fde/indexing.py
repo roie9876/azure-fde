@@ -129,7 +129,11 @@ def _rows(table):
 
 
 def passages(evidence):
-    if evidence.get('commit'):
+    if evidence.get('diagram_pages'):
+        for page in evidence['diagram_pages']:
+            location = f"Draw.io page {page['page']}" + (f": {page['name']}" if page['name'] else '')
+            yield 'diagram', location, page['text'], False, None
+    elif evidence.get('commit'):
         lines = evidence['text'].replace('\r\n', '\n').removesuffix('\n').split('\n')
         for start in range(0, len(lines), 30):
             text = '\n'.join(lines[start:start+30])
@@ -141,6 +145,8 @@ def passages(evidence):
                     first = line + part.index(visible)
                     last = first + visible.count('\n')
                     location = f"{evidence['commit']} L{first}-L{last} (declared, not deployed)"
+                    if evidence.get('redacted'):
+                        location += ' (filtered copy)'
                     yield 'declaration', location, part, False, None
                 line += part.count('\n')
     elif evidence['tables']:
@@ -154,6 +160,8 @@ def passages(evidence):
 def documents(scope, entry, evidence):
     output = []
     for kind, location, text, generated, vector in passages(evidence):
+        if evidence.get('revision_commit'):
+            location = f"{evidence['revision_commit']} {location} (declared, not deployed)"
         if not isinstance(text, str) or not text.strip():
             raise IngestionError('incomplete_chunk')
         for start in range(0, len(text), CHUNK_SIZE):
