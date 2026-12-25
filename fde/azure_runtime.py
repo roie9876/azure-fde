@@ -30,6 +30,26 @@ from .onboarding import GROUPS
 from .runtime import FOUNDRY_SCOPE
 
 
+def app_service_peer():
+    from ipaddress import IPv4Address
+    from pathlib import Path
+
+    try:
+        routes = Path('/proc/net/route').read_text(encoding='ascii').splitlines()[1:]
+        gateways = []
+        for line in routes:
+            _, destination, gateway, flags, _, _, _, mask, *_ = line.split()
+            if destination == mask == '00000000' and int(flags, 16) & 1:
+                if not int(flags, 16) & 2:
+                    return None
+                gateways.append(IPv4Address(bytes.fromhex(gateway)[::-1]))
+        if len(gateways) == 1 and gateways[0].is_link_local:
+            return str(gateways[0])
+    except (OSError, ValueError):
+        return None
+    return None
+
+
 def gateway_proxies(value):
     try:
         peers = [ip_address(peer.strip()) for peer in value.split(',')]
@@ -253,7 +273,7 @@ def create_gateway():
         async with background(stack, 'gateway', ('maintenance', library.maintain, 5)):
             yield
 
-    return enterprise.workspace_routes(auth, library, chat, lifespan, azure=True)
+    return enterprise.workspace_routes(auth, library, chat, lifespan, azure=True, proxy_peer=app_service_peer())
 
 
 def create_worker():

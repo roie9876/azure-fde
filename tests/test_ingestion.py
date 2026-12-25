@@ -199,6 +199,45 @@ class CloudStorageContract(unittest.TestCase):
 
 
 class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
+    async def test_gateway_recognizes_relocated_app_service_peer(self):
+        import httpx
+        from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+        from fde import dialogue, enterprise
+        from fde.azure_runtime import app_service_peer
+        from fde.identity import EnterpriseEntra
+
+        route = 'eth0 00000000 0100FEA9 0003 0 0 0 00000000 0 0 0\n'
+        with patch('pathlib.Path.read_text', return_value='header\n'+route):
+            peer = app_service_peer()
+        self.assertEqual(peer, '169.254.0.1')
+        for invalid in ('', 'malformed', route + route, route.replace('0100FEA9', '0100000A'), route.replace('0003', '0001')):
+            with patch('pathlib.Path.read_text', return_value='header\n'+invalid):
+                self.assertIsNone(app_service_peer())
+        with patch('pathlib.Path.read_text', side_effect=OSError):
+            self.assertIsNone(app_service_peer())
+
+        auth = EnterpriseEntra(self.auth.tenant, self.auth.audience, str(uuid4()), 'api.example',
+                               admin=str(uuid4()), admin_type='User')
+        library, _ = self.pipeline()
+        chat = dialogue.Dialogue(library, model=AsyncMock(), learn=AsyncMock(), collections=self.catalog)
+        self.addAsyncCleanup(chat.close)
+        app = enterprise.workspace_routes(auth, library, chat, None, azure=True, proxy_peer=peer)
+        proxy = ProxyHeadersMiddleware(app, trusted_hosts='169.254.0.9')
+        forwarded = [('x-forwarded-proto', 'https')]
+        for address, port in ((peer, 4321), ('169.254.0.2', 4321), (peer, 0)):
+            transport = httpx.ASGITransport(app=proxy, client=(address, port))
+            async with httpx.AsyncClient(transport=transport, base_url='http://api.example') as client:
+                if address != peer or not port:
+                    forged = forwarded + [('x-forwarded-for', peer)]
+                    self.assertEqual((await client.get('/', headers=forged)).status_code, 400)
+                    continue
+                for headers in ([], [('x-forwarded-proto', 'http')], forwarded * 2, forwarded + [('host', 'other.example')]):
+                    self.assertEqual((await client.get('/', headers=headers)).status_code, 400)
+                for route in ('/', '/healthz', '/auth/config'):
+                    self.assertEqual((await client.get(route, headers=forwarded)).status_code, 200)
+                for route in ('/api/session', '/api/knowledge', '/api/chat'):
+                    self.assertEqual((await client.get(route, headers=forwarded)).status_code, 401)
+
     async def test_gateway_only_accepts_https_from_explicit_proxy(self):
         import httpx
         from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware

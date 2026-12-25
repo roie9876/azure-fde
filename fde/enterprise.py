@@ -121,7 +121,7 @@ def _gateway(auth, database, *, scan, group_ids, analyzer=None, index=None, lear
     return app
 
 
-def workspace_routes(auth, library, chat, lifespan, *, scan=None, analyzer=None, azure=False):
+def workspace_routes(auth, library, chat, lifespan, *, scan=None, analyzer=None, azure=False, proxy_peer=None):
     if azure and (not isinstance(auth, EnterpriseEntra) or not auth.host or not chat.model or chat.learn is dialogue.offline_learn):
         raise ValueError('Azure requires signed enterprise users and Azure services.')
     catalog = library.catalog
@@ -135,6 +135,11 @@ def workspace_routes(auth, library, chat, lifespan, *, scan=None, analyzer=None,
 
     @app.middleware("http")
     async def secure_request(request: Request, call_next):
+        if (azure and proxy_peer and request.scope['scheme'] == 'http' and request.client
+                and request.client.host == proxy_peer and request.client.port > 0
+                and request.headers.getlist('host') == [auth.host]
+                and request.headers.getlist('x-forwarded-proto') == ['https']):
+            request.scope['scheme'] = 'https'
         if auth.host is None:
             if (not request.client or request.client.host != '127.0.0.1' or request.url.hostname != '127.0.0.1'
                     or request.headers.get('sec-fetch-site', 'none') not in ('none', 'same-origin')
