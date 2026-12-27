@@ -251,7 +251,8 @@ test('automatic public research needs no picker and keeps private drafts isolate
         const current = new URL(route.request().url()).pathname;
         if (current === '/api/session') return route.fulfill({ json: { offline: false, roles: ['FDE.User'], permissions: ['ask'] } });
         if (current === '/api/knowledge') return route.fulfill({ json: { sources: [], approvals: [], providers: {} } });
-        if (current === '/api/chat') return route.fulfill({ json: { deep_research: true, trace_notice: 'enterprise-turn-v1', topics: [], collections: [],
+        if (current === '/api/chat') return route.fulfill({ json: { deep_research: true, trace_notice: 'enterprise-turn-v1', topics: ['Azure Storage'],
+            collections: [{ name: 'Saved library', sources: { doc: 1 } }],
             libraries: [{ id: 'doc', name: 'Synthetic', revision: 1, version: 1, tag: 'doc' }] } });
         if (current === '/api/chat/turns') {
             sent.push(route.request().postDataJSON());
@@ -282,7 +283,7 @@ test('automatic public research needs no picker and keeps private drafts isolate
         await page.setViewportSize({ width, height: 850 });
         if (width !== 1440) {
             await page.locator('#choose-sources').click();
-            await page.locator('input[value="learn"]').check();
+            assert.equal(await page.locator('input[value="learn"]').isChecked(), true);
             assert.equal(await page.locator('#topic-field').isVisible(), false);
             await page.locator('#apply-sources').click();
         }
@@ -335,7 +336,7 @@ test('automatic public research needs no picker and keeps private drafts isolate
         assert.equal(sent.at(-1).deep_research, true);
         assert.equal(sent.at(-1).trace_notice, 'enterprise-turn-v1');
     }
-    assert.deepEqual(sent.map(item => item.sources), [{}, { learn: 0 }, { learn: 0 }]);
+    assert.deepEqual(sent.map(item => item.sources), [{ learn: 0 }, { learn: 0 }, { learn: 0 }]);
     await page.setViewportSize({ width: 1258, height: 850 });
     const mixed = 'Based on this diagram and Microsoft Learn, how does the agent reach the internet?';
     await question.fill(mixed);
@@ -352,6 +353,35 @@ test('automatic public research needs no picker and keeps private drafts isolate
     assert.equal(sent.at(-1).question, mixed);
     assert.deepEqual(Object.keys(sent.at(-1).sources).sort(), ['doc', 'learn']);
     assert.equal(sent.at(-1).public_research_question, undefined);
+    await page.locator('#choose-sources').click();
+    const learn = page.locator('input[value="learn"]');
+    await page.locator('#collections').selectOption('Saved library');
+    assert.equal(await learn.isChecked(), true);
+    await learn.uncheck();
+    await page.locator('#collections').selectOption('Saved library');
+    assert.equal(await learn.isChecked(), false);
+    await page.locator('#apply-sources').click();
+    await question.fill('Check the library alone.');
+    await page.locator('#send').click();
+    await page.locator('#pending').waitFor({ state: 'hidden' });
+    assert.deepEqual(sent.at(-1).sources, { doc: 1 });
+    assert.equal(sent.at(-1).deep_research, undefined);
+    await page.locator('#choose-sources').click();
+    await page.locator('input[value="doc"]').uncheck();
+    await page.locator('#apply-sources').click();
+    const count = sent.length;
+    await question.fill('Do not fall back to Learn.');
+    await page.locator('#send').click();
+    await page.locator('#picker-status').getByText('Choose a source for this question.').waitFor({ timeout: 2500 });
+    assert.equal(sent.length, count);
+    await page.locator('#close-sources').click();
+    await page.setViewportSize({ width: 1258, height: 850 });
+    await page.locator('#new-chat').click();
+    await page.locator('#source-pins').getByRole('button', { name: 'Remove Microsoft Learn' }).waitFor();
+    assert.equal(await learn.isChecked(), true);
+    await page.locator('#choose-sources').click();
+    await page.locator('input[value="doc"]').check();
+    await page.locator('#apply-sources').click();
     await question.fill('Private draft');
     await page.locator('#choose-sources').click();
     await page.locator('input[value="doc"]').uncheck();

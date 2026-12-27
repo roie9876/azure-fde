@@ -2029,6 +2029,12 @@ element('apply-sources').onclick=()=>{
 };
 element('manage-sources').onclick=()=>{picker.close();element('knowledge-tab').click();};
 
+function updateStarters() {
+  const selected=inputs();
+  const show=options?.deep_research?selected.length===1&&selected[0].value==='learn':!selected.length;
+  element('starter-area').classList.toggle('inactive',!show||Boolean(questionBox.value));
+}
+
 function sourcePins() {
   const container=element('source-pins');
   container.replaceChildren();
@@ -2048,7 +2054,7 @@ function sourcePins() {
     pin.onclick=()=>{box.checked=false;box.onchange();questionBox.focus();};
     container.append(pin);
   }
-  element('starter-area').classList.toggle('inactive',Boolean(inputs().length||questionBox.value));
+  updateStarters();
 }
 
 function starters() {
@@ -2165,11 +2171,11 @@ function selectionChanged(keepCollection=false,choice=null) {
   const selected=pins();
   const keys=Object.keys(selected);
   const privateSources=keys.some(key=>key!=='learn');
-  const automatic=options.deep_research&&(!privateSources||'learn' in selected);
+  const automatic=options.deep_research&&'learn' in selected;
   if(options.deep_research&&privateDraft&&!privateSources)questionBox.value='';
   privateDraft=privateSources;
-  deepButton.hidden=!options.deep_research||automatic;
-  if(automatic)deepButton.setAttribute('aria-pressed','false');
+  deepButton.hidden=!options.deep_research||automatic||!keys.length;
+  if(automatic||!keys.length)deepButton.setAttribute('aria-pressed','false');
   const source=graphSource(selected);
   graph=choice;
   const deep=deepMode();
@@ -2184,7 +2190,8 @@ function selectionChanged(keepCollection=false,choice=null) {
   questionBox.required=true;
   element('save-selection').hidden=!keys.length;
   if(!keys.length)element('collection-form').hidden=true;
-  if(options.deep_research)element('answer-mode').textContent=automatic&&privateSources?'Selected libraries and Microsoft Learn':
+  if(options.deep_research)element('answer-mode').textContent=!keys.length?'No sources selected':
+    automatic&&privateSources?'Selected libraries and Microsoft Learn':
     automatic?'Microsoft Learn research':deep?'Deep research: selected libraries only':'Answers from selected sources';
   sourcePins();
   resizeComposer();
@@ -2327,7 +2334,8 @@ function renderChoice(item) {
 
 async function loadOptions(chat=chats.get(turns[0])) {
   const fresh=chat===null;
-  const before=fresh?{}:chat?.sources||pins();
+  const useDefaults=fresh||(!chat&&!options);
+  const before=useDefaults?{}:chat?.sources||pins();
   const choice=fresh?null:chat?chat.graph:graph;
   const topic=fresh?'':chat?.topic||element('topic').value;
   const draft=fresh||chat&&turns[0]!==chat.ids[0]?'':questionBox.value;
@@ -2336,6 +2344,7 @@ async function loadOptions(chat=chats.get(turns[0])) {
   if(result.deep_research&&!lexer)lexer=await import('/solo-markdown.js').then(module=>module.lexer).catch(()=>null);
   resetChat(true);
   options=result;
+  if(useDefaults&&options.deep_research)before.learn=0;
   element('turn-notice').hidden=!options.trace_notice;
   questionBox.setAttribute('aria-describedby',options.trace_notice?'answer-mode turn-notice':'answer-mode');
   deepButton.hidden=!options.deep_research;
@@ -2874,7 +2883,7 @@ element('composer').onsubmit=async event=>{
   const deep=deepMode();
   const question=questionBox.value.trim();
   if(!question)return;
-  if(!deep&&!Object.keys(sources).length)return openSources('Choose a source for this question.');
+  if(!Object.keys(sources).length)return openSources('Choose a source for this question.');
   if(!deep&&'learn' in sources&&!element('topic').value)return openSources('Choose a Microsoft Learn topic.');
   const data={question,sources,reply_to:turns.at(-1)};
   if(options.trace_notice)data.trace_notice=options.trace_notice;
@@ -2981,7 +2990,7 @@ questionBox.onkeydown=event=>{
 };
 questionBox.oninput=()=>{
   resizeComposer();
-  element('starter-area').classList.toggle('inactive',Boolean(inputs().length||questionBox.value));
+  updateStarters();
   const tags=element('question').value.toLowerCase().split(/\s+/);
   for(const input of element('source-choices').querySelectorAll('input')) {
     if(!input.checked&&tags.includes('@'+input.dataset.tag)){input.checked=true;input.onchange();}
@@ -3002,7 +3011,10 @@ element('filter').onchange=()=>{
 };
 element('collections').onchange=()=>{
   const chosen=options.collections.find(item=>item.name===element('collections').value);
-  for(const box of element('source-choices').querySelectorAll('input'))box.checked=Boolean(chosen&&box.value in chosen.sources);
+  for(const box of element('source-choices').querySelectorAll('input')) {
+    if(options.deep_research&&box.value==='learn')continue;
+    box.checked=Boolean(chosen&&box.value in chosen.sources);
+  }
   if(azure)element('topic').value=chosen?.learn_topic||'';
   selectionChanged(true);
 };
@@ -3804,7 +3816,7 @@ async function askSource(source) {
   const boxes=Array.from(element('source-choices').querySelectorAll('input'));
   const pdf=boxes.find(box=>box.value===source.id&&Number(box.dataset.revision)===source.revision);
   if(!pdf)throw 409;
-  for(const box of boxes)box.checked=box===pdf;
+  pdf.checked=true;
   selectionChanged();
   closeSetup();
   showView(true);
@@ -3812,7 +3824,7 @@ async function askSource(source) {
   element('question').value=verification&&!draft.trim()?'What is the verification code under Backup retention?':draft;
   if(verification)verificationFile=verificationSource=null;
   element('question').focus();
-  chatStatus(`${source.name} is ready. Only this source is selected.`);
+  chatStatus(`${source.name} is ready.`);
 }
 
 async function refreshSource(source,askWhenReady) {

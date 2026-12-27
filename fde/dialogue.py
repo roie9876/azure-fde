@@ -182,13 +182,19 @@ def research_details(public):
 
 
 class PublicResearchFailed(Exception):
-    pass
+    def __init__(self, code='research_evidence_invalid'):
+        super().__init__()
+        self.report_code = code
 
 
 def research_evidence(result, *, allow_quick=False):
     report, passages = result['report'], result['passages']
-    if not isinstance(report, str) or not 0 < len(report.strip()) <= 64000 or not isinstance(passages, list):
+    run = result.get('run')
+    limit = 192_000 if isinstance(run, dict) and run.get('depth') == 'design' else 64_000
+    if not isinstance(report, str) or not report.strip() or not isinstance(passages, list):
         raise PublicResearchFailed()
+    if len(report) > limit:
+        raise PublicResearchFailed('research_report_too_large')
     if allow_quick and result.get('depth') == 'quick' and not passages and len(report) <= 2400:
         if re.search(r'\b(?:MS|EXT)\d+\b|https?://', report, re.I):
             raise PublicResearchFailed()
@@ -206,7 +212,7 @@ def research_evidence(result, *, allow_quick=False):
         citations.append(dict(source='learn', kind='guidance', name=item['title'], url=item['url'],
                               text=item['quote'], location=ref, generated=False, updated=now()))
     if refs != set(re.findall(r'\b(?:MS|EXT)\d+(?::P\d+)?\b', report)):
-        raise PublicResearchFailed()
+        raise PublicResearchFailed('research_reference_mismatch')
     return report, citations
 
 
@@ -857,22 +863,28 @@ class Dialogue:
             show_step(step, RESEARCH_PHASES[step], **counts)
 
         async def research(brief, public_only=False):
+            failure = 'research_request_invalid'
             try:
                 public_question(brief)
                 options = {'traceparent': trace.traceparent} if trace else {}
+                failure = 'research_invocation_failed'
                 public = await asyncio.create_task(self.research(brief, progress=progress, **options), context=Context())
+                failure = 'research_evidence_invalid'
                 if public.get('out_of_scope') is True:
                     return SCOPE_MESSAGE, [], True
                 report, passages = research_evidence(public, allow_quick=public_only)
                 synthesis['research'] = 'completed'
+                failure = 'research_details_invalid'
                 if public_only:
                     result.update(research_details(public))
                 elif 'run' in public:
                     result['run'] = ResearchRun.model_validate(public['run']).model_dump(exclude_none=True)
                     synthesis['research_tools'] = result['run'].get('tools', 0)
                 return report, passages, False
+            except PublicResearchFailed:
+                raise
             except Exception:
-                raise PublicResearchFailed() from None
+                raise PublicResearchFailed(failure) from None
 
         try:
             astra = getattr(self.model, 'name', None) == 'gpt-6.3-astra'

@@ -1903,6 +1903,42 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         library.choices.assert_not_called()
         model.generate.assert_not_awaited()
 
+    async def test_long_hosted_design_preserves_all_verified_passages(self):
+        from fde import dialogue
+
+        passages = [dict(ref=f'MS{number}:P1', title='Backup', url=dialogue.GUIDES['Azure Backup'],
+                         quote='Protect recovery points') for number in range(1, 48)]
+        report = '\n\n'.join('Design decision. ' * 90 + f"[{item['ref']}]" for item in passages)
+        result = dict(report=report, passages=passages, run=dict(depth='design', timeline=[], timings=[]))
+        self.assertGreater(len(report), 64000)
+        text, citations = dialogue.research_evidence(result, allow_quick=True)
+        self.assertEqual(text, report)
+        self.assertEqual([item['location'] for item in citations], [item['ref'] for item in passages])
+        for rejected, cause in [(dict(result, passages=passages[:-1]), 'research_reference_mismatch'),
+                                (dict(result, run={'depth': 'standard'}), 'research_report_too_large'),
+                                (dict(result, report=report.ljust(192_001)), 'research_report_too_large')]:
+            with self.assertRaises(dialogue.PublicResearchFailed) as failure:
+                dialogue.research_evidence(rejected, allow_quick=True)
+            self.assertEqual(failure.exception.report_code, cause)
+
+        research = AsyncMock(side_effect=[dict(result, passages=passages[:-1]), result])
+        chat = dialogue.Dialogue(Mock(graphs=None), model=AsyncMock(), collections=Mock(connectors=None), research=research)
+        self.addAsyncCleanup(chat.close)
+        ticket = await chat.submit(self.member, dialogue.Ask(question='Design redundant Azure connectivity.',
+                                                            sources={'learn': 0}, deep_research=True))
+        turn = chat.turns[ticket['id']]
+        await turn.task
+        failed = await chat.read(self.member, turn.id)
+        self.assertEqual(failed['stages']['cause'], 'research_reference_mismatch')
+        self.assertNotIn('report', failed)
+        chat.enqueue(self.member, turn)
+        await turn.task
+        answer = await chat.read(self.member, turn.id)
+        self.assertEqual(answer['status'], 'answered')
+        self.assertEqual(answer['report'], report)
+        self.assertEqual(len(answer['citations']), 47)
+        self.assertFalse(answer['failed'])
+
     async def test_public_article_question_requires_the_link_and_learn(self):
         from fastapi import HTTPException
         from fde import dialogue
@@ -2042,6 +2078,7 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         model.generate.side_effect = [(plan, 1)]
         failed = await submit(selected, brief)
         self.assertEqual(failed['failed'], [dict(id='learn', reason='public_research_failed')])
+        self.assertEqual(failed['stages']['cause'], 'research_invocation_failed')
         self.assertFalse(failed['claims'] or failed['citations'])
         self.assertNotIn('private failure', str(failed))
 
