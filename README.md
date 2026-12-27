@@ -43,7 +43,7 @@ It runs in your own Azure subscription. The project's author has no access to it
 
 ## Install it in your own Azure
 
-There are two steps: a button and one command. You don't need to install anything on your computer.
+There are two steps: a button and one command. You don't need to install anything on your computer. In our tests the button took 5 to 25 minutes and the command about 15, mostly waiting.
 
 **Before you start, you need:**
 
@@ -73,7 +73,7 @@ Azure's button can't create sign-in registrations, so one command does that and 
    curl -fsSL https://raw.githubusercontent.com/roie9876/azure-fde/main/finish-setup.py -o finish-setup.py && python3 finish-setup.py
    ```
 
-3. Leave the window open while it works. When it prints **Azure FDE is ready**, open the address it shows. You are the first administrator.
+3. Leave the window open while it works. Dots mean it is still busy. When it prints **Azure FDE is ready**, open the address it shows. You are the first administrator.
 
 The command finds your installation by itself. It is safe to run again if anything stops halfway.
 

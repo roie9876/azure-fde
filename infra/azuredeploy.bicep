@@ -41,7 +41,7 @@ param storageNetwork string = 'Private'
 param appServiceSize string = 'B1'
 
 var suffix = uniqueString(resourceGroup().id, 'azure-fde-enterprise')
-var tags = { application: 'azure-fde-enterprise' }
+var tags = { application: 'azure-fde-enterprise', installer: 'deploy-to-azure' }
 var workspaceName = 'fde-workspace-${suffix}'
 var workerName = 'fde-ingest-${suffix}'
 var isPrivate = storageNetwork == 'Private'

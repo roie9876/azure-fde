@@ -41,6 +41,11 @@ def step(text):
     print(f'\n> {text}', flush=True)
 
 
+def pause(seconds):
+    print('.', end='', flush=True)
+    time.sleep(seconds)
+
+
 def az(*args):
     done = subprocess.run(['az', *args, '--only-show-errors', '-o', 'json'], capture_output=True, text=True)
     if done.returncode:
@@ -95,12 +100,12 @@ def retry(action, *, seconds, wait=15, catch=SetupError):
         except catch:
             if time.time() + wait > deadline:
                 raise
-            time.sleep(wait)
+            pause(wait)
 
 
 def installations(azure, subscriptions):
     query = ("resources | where type =~ 'microsoft.web/sites' and name startswith 'fde-workspace-' "
-             "and tags.application == 'azure-fde-enterprise' | project name, resourceGroup, subscriptionId, location")
+             "and tags.installer == 'deploy-to-azure' | project name, resourceGroup, subscriptionId, location")
     found = azure.arm('POST', '/providers/Microsoft.ResourceGraph/resources', dict(subscriptions=subscriptions, query=query),
                       version='2021-03-01')
     return sorted(found['data'], key=lambda item: (item['resourceGroup'], item['name']))
@@ -215,7 +220,7 @@ class App:
         config = f'{self.site}/config/web'
         if self.azure.arm('GET', config, version='2024-11-01')['properties'].get('appCommandLine') != command:
             self.azure.arm('PATCH', config, dict(properties=dict(appCommandLine=command)), version='2024-11-01')
-            time.sleep(60)
+            pause(60)
         self.send()
 
     def send(self):
@@ -230,7 +235,7 @@ class App:
         while self.latest_or_none().get('id') in (None, previous.get('id')):
             if time.time() > deadline:
                 raise SetupError('The app package did not arrive. Run this command again.')
-            time.sleep(10)
+            pause(10)
 
     def latest_or_none(self):
         try:
@@ -241,7 +246,7 @@ class App:
     def wait(self):
         state = self.finished()
         if state['status'] != 4 and 'container restart' in str(state.get('status_text')):
-            time.sleep(60)
+            pause(60)
             self.send()
             state = self.finished()
         if state['status'] != 4:
@@ -255,8 +260,7 @@ class App:
                 return state
             if time.time() > deadline:
                 raise SetupError('Building the app is taking too long. Run this command again.')
-            print('.', end='', flush=True)
-            time.sleep(10)
+            pause(10)
 
 
 def research_agent(azure, account, content):
@@ -294,8 +298,7 @@ def research_agent(azure, account, content):
             return current['instance_identity']['principal_id']
         if latest.get('status') == 'failed' or time.time() > deadline:
             raise SetupError('The research agent did not start: ' + json.dumps(latest.get('error', latest.get('status')))[:400])
-        print('.', end='', flush=True)
-        time.sleep(10)
+        pause(10)
 
 
 def configure(azure, site, changes, *, remove=()):
@@ -319,8 +322,7 @@ def wait_ready(host):
         except (OSError, ValueError, SetupError):
             if time.time() > deadline:
                 raise SetupError(f'The website is taking longer than expected to restart. Try https://{host} in a few minutes.') from None
-            print('.', end='', flush=True)
-            time.sleep(10)
+            pause(10)
 
 
 def main():
@@ -358,17 +360,17 @@ def main():
     except Denied as error:
         raise SetupError('Your account may not create app registrations or assign access to them. Ask someone with the '
                          'Application Administrator role in Microsoft Entra to run this same command.\n' + str(error)) from None
-    print('  Done. You are the first administrator.')
+    print('\n  Done. You are the first administrator.')
 
     step('Uploading the website (it builds in the background)')
     website, worker = App(azure, web + found['name']), App(azure, web + f'fde-ingest-{suffix}')
     website.upload(package(args.packages, 'workspace'), START.format('create_gateway', '--proxy-headers'))
-    print('  Done.')
+    print('\n  Done.')
 
     step('Preparing document reading')
     grant(azure, foundry, person, '53ca6127-db72-4b80-b1b0-d745d6d5456d', 'User')
     retry(lambda: document_reading(azure, f'ai-fdek-{suffix}'), seconds=600, catch=Denied)
-    print('  Done.')
+    print('\n  Done.')
 
     step('Installing the Azure research agent (a few minutes)')
     research = '1'
@@ -382,7 +384,7 @@ def main():
         research = '0'
         print(f'\n  Skipped: {error}\n  Everything else will work. Run this command again later to retry this step.')
 
-    step('Building the website and the document worker (the longest step)')
+    step('Building the website and the document worker (the longest step, often 10 minutes)')
     website.wait()
     worker.upload(package(args.packages, 'worker'), START.format('create_worker', '--no-proxy-headers'))
     worker.wait()

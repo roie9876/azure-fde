@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "7310084637631110133"
+      "templateHash": "7703001518783685945"
     },
     "name": "Azure FDE",
     "description": "Creates every Azure resource Azure FDE needs and installs the app. Sign-in is switched on afterwards with one command."
@@ -108,7 +108,8 @@
   "variables": {
     "suffix": "[uniqueString(resourceGroup().id, 'azure-fde-enterprise')]",
     "tags": {
-      "application": "azure-fde-enterprise"
+      "application": "azure-fde-enterprise",
+      "installer": "deploy-to-azure"
     },
     "workspaceName": "[format('fde-workspace-{0}', variables('suffix'))]",
     "workerName": "[format('fde-ingest-{0}', variables('suffix'))]",

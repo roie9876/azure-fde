@@ -51,6 +51,9 @@ class Installer(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(container['publicAccess'], 'None')
         self.assertTrue(found['Microsoft.KeyVault/vaults'][0]['enableRbacAuthorization'])
         self.assertTrue(all(item['httpsOnly'] is True for item in found['Microsoft.Web/sites']))
+        script = (ROOT / 'finish-setup.py').read_text(encoding='utf-8')
+        self.assertEqual(self.template['variables']['tags']['installer'], 'deploy-to-azure')
+        self.assertIn("tags.installer == 'deploy-to-azure'", script)
         self.assertTrue(all(item == {'allow': False} for item in found['Microsoft.Web/sites/basicPublishingCredentialsPolicies']))
 
     def test_packages_match_source(self):
