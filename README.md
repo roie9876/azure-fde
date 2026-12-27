@@ -25,16 +25,37 @@
 | Selected sources | How the answer is produced |
 | --- | --- |
 | No library | The [Hosted Agent](hosted/enterprise.py) receives the question directly. Use public wording only. |
-| Library only | The [gateway](fde/azure_runtime.py) checks source and reader permissions. [Foundry IQ retrieval](fde/foundry_index.py) queries published documents in Azure AI Search. Standalone PNG and JPEG questions use the original images with the private model. No public research runs. |
+| Library only | The [gateway](fde/azure_runtime.py) checks source and reader permissions. It then [picks a search method](#automatic-search-methods) for the question and queries published documents in Azure AI Search. Standalone PNG and JPEG questions use the original images with the private model. No public research runs. |
 | Library + Microsoft Learn | The [private workflow](fde/dialogue.py) constructs a public technical brief for the Hosted Agent, then combines the research with authorized evidence and the original question. The agent has no direct Search or storage access and receives neither the raw private question nor the original files. |
 
 **Paste a public article.** Include up to three direct HTTPS links in an Enterprise question. For example: *Based on https://blog.cloudtrooper.net/2026/10/27/hub-and-spoke-limits-are-almost-gone/ what does DisablePeeringRoute do in Azure?* Leave libraries unselected, or select Microsoft Learn alongside a library. The [gateway reader](fde/articles.py) requests each URL from its publisher without your sign-in. It reads bounded HTML or text and cites the articles separately from Learn. Only the link-free question or reconstructed brief goes to the research agent. Links are for this turn only, not library uploads. Use public URLs without credentials, redirects or query strings (Learn `tabs` and `view` are supported). Never submit private or signed URLs. If an article cannot be read, the answer stops.
 
 **Where to find the knowledge:** Each published version has an index, knowledge source and knowledge base in Azure AI Search. These are not project-wide connections in Foundry. The gateway checks access again before releasing an answer. Citation validation checks the references, not the truth of every claim. If one private repair cannot validate a report, the gateway withholds it.
 
-**Pilot status, 24 December 2026:** The Azure pilot uses gateway r33, ingestion worker r20 and research agent v10. Four full-image trials used live inference and hosted research through an in-process gateway. The complete signed-in r33 upload-to-answer flow still needs verification. [SharePoint, OneDrive and GitHub](fde/external.py) support approval-scoped snapshots, not automatic access. Live connector sync, [optional graph retrieval](fde/graph_reader.py) and Defender scan delivery remain unverified. Document figures use extracted evidence; full-image analysis applies to standalone PNG/JPEG files.
+**Pilot status, 27 December 2026:** The Azure pilot uses gateway r49 and ingestion worker r45. One public 33-page PDF was published and questioned in a signed-in workspace, and all five search methods below returned cited answers. That is a small check, not a benchmark: better answers than the earlier single-method search are not proven. [SharePoint, OneDrive and GitHub](fde/external.py) support approval-scoped snapshots, not automatic access. The separate [approved graph releases](fde/graph_reader.py) and Defender scan delivery remain unverified. Document figures use extracted evidence; full-image analysis applies to standalone PNG/JPEG files.
 
 **Privacy:** When explicit recording is enabled, authorized Application Insights readers can see questions and answers independently of library permissions. For mixed answers the gateway span contains the original turn and the Hosted Agent span contains the public research turn. Keep recording off unless approved. Never submit credentials.
+
+### Automatic search methods
+
+You do not choose how to search a library. A short model call picks one method per question, and **Source activity > Search method** shows which one ran.
+
+| Method | Best for | Example |
+| --- | --- | --- |
+| Keyword | An exact code, identifier or setting name | *a365LoggingEnabled* |
+| Semantic hybrid | One direct fact | *Which IP address ranges must I avoid?* |
+| Agentic | Comparisons, several parts or uncertain questions | *Compare how MCP tools and Code Interpreter send traffic.* |
+| Topic graph | Themes across a whole library | *Give me an overview of the main themes.* |
+| Entity graph | How named things depend on or connect to each other | *What does Azure Firewall connect to?* |
+
+Agentic retrieval runs at `medium` effort, the highest level Azure AI Search offers. It is also the fallback when another method is unavailable or finds nothing. Answers from every method cite the original passages.
+
+[Graphs](fde/graphs.py) are built for each published library version and never block publication or ordinary search. Both use the Azure AI Search `2026-11-01-preview` API.
+
+- **Topic graph:** built by default for libraries with at least eight passages, using the vectors already created.
+- **Entity graph:** off by default because extraction uses model tokens. Deploy [the graph storage and access](infra/enterprise-runtime/graphs.bicep), then set `FDE_ENTITY_GRAPHS=1` on the gateway and worker. A library is usable while its entity graph is still building.
+- **Search capacity:** a library with both graphs uses four indexes. The Basic tier allows 15. Graphs are skipped rather than taking the last free index.
+- **Existing libraries:** publish a new version to build their graphs. The other methods work without one.
 
 ### Enterprise setup
 

@@ -21,6 +21,7 @@ from .ingestion import IngestionError
 
 SEARCH_VERSION = '2026-10-01'
 SEARCH_SCOPE = 'https://search.azure.com/.default'
+RETRIEVE_SECONDS = 60
 CAPACITY_FIELDS = ('indexesCount', 'knowledgeSourcesCount', 'knowledgeBasesCount', 'storageSize', 'vectorIndexSize')
 TRANSIENT_UPLOAD = {408, 429, 500, 502, 503, 504}
 EMBEDDING_BATCH_BYTES = 8192
@@ -164,26 +165,28 @@ class FoundryIndex:
         if method == 'POST' and path.endswith('/retrieve') and not self.offline and authorize is None:
             raise IngestionError('source_access_required')
         if version != SEARCH_VERSION and not (version == PREVIEW_VERSION and (
-                method == 'GET' and identity is self.configuration or
-                method == 'POST' and path.endswith('/retrieve') and identity is self.reader)):
+                method in ('GET', 'PUT', 'DELETE') and identity is self.configuration or
+                method == 'POST' and path.endswith(('/retrieve', '/docs/search')) and identity is self.reader)):
             raise IngestionError('preview_operation_not_allowed')
         token = await identity.get_token(SEARCH_SCOPE)
         headers = {'Authorization': f'Bearer {token.token}', 'x-ms-client-request-id': str(uuid4())}
         if creating:
             headers['If-None-Match'] = '*'
-        if method == 'DELETE':
+        if method == 'DELETE' or method == 'PUT' and not creating:
             if not etag or etag == '*':
                 raise IngestionError('search_version_required')
             headers['If-Match'] = etag
         if authorize is not None:
             await authorize()
-        return await self.client.request(method, path, headers=headers, params={'api-version': version}, json=body)
+        options = dict(timeout=RETRIEVE_SECONDS+15) if path.endswith('/retrieve') else {}
+        return await self.client.request(method, path, headers=headers, params={'api-version': version}, json=body, **options)
 
     async def request(self, identity, method, path, *, body=None, creating=False, etag=None, version=SEARCH_VERSION, authorize=None):
         response = await self._send(identity, method, path, body=body, creating=creating, etag=etag, version=version, authorize=authorize)
         if response.status_code == 404 and method == 'GET':
             return None
-        if response.status_code not in ((200, 201, 204) if creating or method == 'DELETE' else (200,)):
+        if response.status_code not in ((200, 201, 204) if method in ('PUT', 'DELETE') else (200,)):
+            events.warning('search stage=request operation=%s status=%s', path.rsplit('/', 1)[-1].split('(')[0], response.status_code)
             raise IngestionError('search_unavailable')
         result = response.json() if response.content else {}
         if not isinstance(result, dict) or result.get('error') or result.get('@odata.nextLink'):
@@ -220,7 +223,7 @@ class FoundryIndex:
                           ('id', 'source', 'scope', 'acl', 'version', 'digest', 'position', 'content')]))
         base = dict(name=name, knowledgeSources=[dict(name=name)], models=[dict(kind='azureOpenAI',
                     azureOpenAIParameters=dict(resourceUri=self.resource, deploymentId=self.planner, modelName='gpt-5.4-mini'))],
-                    retrievalReasoningEffort=dict(kind='low'), outputMode='extractiveData')
+                    retrievalReasoningEffort=dict(kind='medium'), outputMode='extractiveData')
         return [('indexes', index), ('knowledgesources', source), ('knowledgebases', base)]
 
     async def definition(self, kind, expected, *, create, retiring=False, optional=False, authorize=None):
@@ -247,6 +250,9 @@ class FoundryIndex:
 
         if actual is not None and not actual.get('name'):
             raise IngestionError('incomplete_search')
+        # Libraries published before the medium default keep a stored low effort; each request overrides it.
+        if kind == 'knowledgebases' and (actual or {}).get('retrievalReasoningEffort') == dict(kind='low'):
+            expected = dict(expected, retrievalReasoningEffort=dict(kind='low'))
         if (not matches(actual, expected) or actual.get('retrievalInstructions') or actual.get('answerInstructions')
                 or actual.get('permissionFilterOption') == 'enabled' or actual.get('purviewEnabled')
                 or any((actual.get('searchIndexParameters') or {}).get(key) for key in ('baseFilter', 'searchFields', 'queryHints'))):
@@ -394,13 +400,42 @@ class FoundryIndex:
                 await asyncio.sleep(2**attempt)
         return len(records)
 
+    async def search(self, scope, question, *, acl, source, method, authorize=None):
+        """Query the library index directly: exact keywords, semantic hybrid, or passages sampled across topics."""
+        if method not in ('keyword', 'hybrid', 'topic'):
+            raise IngestionError('invalid_search_method')
+        await self.inspect_index(scope)
+        fields = dict(scope=scope.name, source=source, version=scope.version, acl=acl)
+        top = 10 if method == 'topic' else 5
+        body = dict(top=top, select='id,'+','.join(fields), filter=(
+            f'scope eq {literal(scope.name)} and source eq {literal(source)} and '
+            f'version eq {scope.version} and acl eq {literal(acl)}'))
+        if method != 'topic':
+            body.update(search=re.sub(r'([+|"()*~\\]|(?<!\S)-)', r'\\\1', question), searchFields='content', queryType='simple')
+        if method != 'keyword':
+            vector = dict(kind='text', text=question, fields='vector', k=50)
+            if method == 'topic':
+                vector.update(k=top, topicGraph=dict(kind='diverse', diversityFactor=0.3, minDiversityPoolSize=1000))
+            else:
+                body.update(search=question, queryType='semantic', semanticConfiguration='fde')
+            body['vectorQueries'] = [vector]
+        result = await self.request(self.reader, 'POST', f'/indexes/{scope.name}/docs/search', body=body, authorize=authorize,
+                                    version=PREVIEW_VERSION if method == 'topic' else SEARCH_VERSION)
+        hits = result.get('value')
+        if not isinstance(hits, list) or len(hits) > top:
+            raise IngestionError('incomplete_search')
+        for item in hits:
+            if not isinstance(item.get('id'), str) or any(item.get(name) != value for name, value in fields.items()):
+                raise IngestionError('unverified_reference')
+        return list(dict.fromkeys(item['id'] for item in hits))
+
     async def retrieve(self, scope, question, *, acl, source, authorize=None, probe_id=None):
         await self.inspect_binding(scope)
         restriction = (f'scope eq {literal(scope.name)} and source eq {literal(source)} and '
                        f'version eq {scope.version} and acl eq {literal(acl)}')
         params = dict(knowledgeSourceName=scope.name, kind='searchIndex', filterAddOn=restriction,
                       alwaysQuerySource=True, failOnError=True, includeReferences=True, includeReferenceSourceData=True)
-        body = dict(outputMode='extractiveData', includeActivity=True, maxRuntimeInSeconds=25,
+        body = dict(outputMode='extractiveData', includeActivity=True, maxRuntimeInSeconds=RETRIEVE_SECONDS,
                     maxOutputDocuments=5, maxOutputSizeInTokens=5000, knowledgeSourceParams=[params])
         if probe_id is not None:
             if not re.fullmatch('[a-f0-9]{64}', probe_id) or not question.strip():
@@ -409,7 +444,7 @@ class FoundryIndex:
             body.update(intents=[dict(type='semantic', search=question)], retrievalReasoningEffort=dict(kind='minimal'))
         else:
             body.update(messages=[dict(role='user', content=[dict(type='text', text=question)])],
-                        retrievalReasoningEffort=dict(kind='low'))
+                        retrievalReasoningEffort=dict(kind='medium'))
         data = await self.request(self.reader, 'POST', f"/knowledgebases('{scope.name}')/retrieve", body=body, authorize=authorize)
         activity = data.get('activity')
         if (not isinstance(activity, list) or data.get('warnings') or (data.get('metadata') or {}).get('responseSensitivityLabelInfo')):

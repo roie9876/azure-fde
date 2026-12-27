@@ -601,6 +601,10 @@ class AzureCatalog:
             actions = ('return',)
         if ready and owner and owner.owner == row['owner'] and not review:
             output['search'] = dict(service=receipt['service'], index=receipt['index'], chunks=sum(receipt['chunks']))
+            if row.get('graphs'):
+                entity = row['graphs'].get('entity')
+                output['search']['graphs'] = dict(topic=bool(row['graphs'].get('topic')), entity='off' if entity is None else
+                                                  entity if entity in ('building', 'failed', 'skipped') else 'ready')
             if receipt.get('checked_at'):
                 output['search']['checked_at'] = receipt['checked_at']
             if EnterpriseEntra.USER in owner.roles and (row['audience'] == 'personal' or self.groups.get(row['group_id']) in owner.groups):

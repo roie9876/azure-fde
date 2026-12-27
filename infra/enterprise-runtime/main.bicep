@@ -27,6 +27,9 @@ param turnTraceMonitorName string = ''
 @allowed(['gpt-5.4-mini', 'gpt-6.3-astra'])
 param interactiveDeployment string = 'gpt-5.4-mini'
 
+@description('Build a preview entity graph for each published library. Deploy graphs.bicep first.')
+param entityGraphs bool = false
+
 resource turnMonitor 'Microsoft.Insights/components@2020-02-02' existing = if (!empty(turnTraceMonitorName)) {
   name: turnTraceMonitorName
 }
@@ -179,7 +182,8 @@ var turnSettings = empty(turnTraceMonitorName) ? {} : {
   FDE_TRACE_ENTERPRISE_TURNS: '1'
   APPLICATIONINSIGHTS_CONNECTION_STRING: turnMonitor!.properties.ConnectionString
 }
-var gatewaySettings = union(shared, fileSettings, turnSettings, {
+var graphSettings = entityGraphs ? { FDE_ENTITY_GRAPHS: '1' } : {}
+var gatewaySettings = union(shared, fileSettings, turnSettings, graphSettings, {
   FDE_ENTERPRISE_ROLE: 'gateway'
   FDE_INTERACTIVE_DEPLOYMENT: interactiveDeployment
   FDE_IDENTITY_CLIENT_ID: reader.properties.clientId
@@ -241,7 +245,7 @@ resource scmAuth 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-04
 }
 
 @description('Inactive worker handoff only. The existing K02 site and its settings are not updated by this template.')
-output workerSettings object = union(shared, fileSettings, {
+output workerSettings object = union(shared, fileSettings, graphSettings, {
   FDE_ENTERPRISE_ROLE: 'worker'
   FDE_IDENTITY_CLIENT_ID: workerIdentity.properties.clientId
   FDE_WORKSPACE_HOST: gateway.properties.defaultHostName

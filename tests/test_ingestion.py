@@ -1425,7 +1425,7 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
                     self.assertIn('intents', body)
                     hits = [passages[uploads[0][0]]] if filters[-1] == expected else []
                 else:
-                    self.assertEqual(body['retrievalReasoningEffort'], {'kind':'low'})
+                    self.assertEqual(body['retrievalReasoningEffort'], {'kind':'medium'})
                     self.assertIn('messages', body)
                     self.assertEqual(filters[-1], expected)
                     hits = list(passages.values())
@@ -4242,6 +4242,92 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({item['url'] for item in result['citations']},
                          {'https://github.com/example/operations/blob/'+'a'*40+'/'+path+'#L1-L1' for path in ('README.md', 'src/app.py')})
 
+    async def test_graphs_are_built_after_publication_and_routed_per_question(self):
+        from fde.graphs import GraphWriter
+        from fde.onboarding import SourceCommand
+
+        library, worker = self.pipeline()
+        blobs = {}
+        container = SimpleNamespace(upload_blob=lambda name, data, overwrite: blobs.update({name:data}),
+                                    list_blob_names=lambda name_starts_with: [name for name in blobs if name.startswith(name_starts_with)],
+                                    delete_blob=blobs.pop)
+        worker.graphs, worker.entity = GraphWriter(worker.index, container), True
+        worker.graphs.topics = AsyncMock(return_value=3)
+        library.managed = managed = AsyncMock(enabled=True)
+        managed.link.return_value = True
+        managed.finish_entity.side_effect = [None, 'graph-index']
+        library.router = AsyncMock(return_value=('entity', ['Backups']))
+        data = pdf()
+        key, revision = self.draft([('Files/test.pdf', data)])
+        self.catalog.quarantine(key, revision, 0, data)
+        self.scan(key)
+        await library.publish(key, SourceCommand(revision=self.state['sources'][key]['revision'], reviewed=True))
+        await worker.process(self.queue.pop())
+        self.assertEqual(self.state['sources'][key]['graphs'], dict(topics=3, texts=1))
+        await library.maintain()
+        row = self.state['sources'][key]
+        self.assertEqual((row['status'], row['graphs']['topic'], row['graphs']['entity']), ('Ready', True, 'building'))
+        scope = self.catalog.scope(row)
+        record, = library.index.records
+        self.assertEqual(blobs, {f"{scope.name}/{record['id']}.txt":record['content'].encode()})
+        selection = {key:row['revision']}
+
+        result = await library.search_knowledge(self.member, selection, 'Who owns backups?')
+        self.assertEqual(library.router.await_args.args[1], ['agentic', 'hybrid', 'keyword', 'topic'])
+        self.assertEqual(result['methods'], {key:['agentic']})
+        library.entity_checks.clear()
+        await library.maintain()
+        self.assertEqual(self.state['sources'][key]['graphs']['entity'], 'graph-index')
+        self.assertEqual(self.state['sources'][key]['revision'], row['revision'])
+        self.assertEqual(self.catalog.listing()['sources'][0]['search']['graphs'], dict(topic=True, entity='ready'))
+
+        managed.entities.return_value = [record['id']]
+        result = await library.search_knowledge(self.member, selection, 'Who owns backups?')
+        self.assertEqual((result['methods'], len(result['citations'])), ({key:['entity']}, 1))
+        managed.entities.side_effect = ingestion.IngestionError('unverified_graph_reference')
+        with self.assertLogs('fde.publication', 'WARNING') as logs:
+            result = await library.search_knowledge(self.member, selection, 'Who owns backups?')
+        self.assertIn('reason=unverified_graph_reference', logs.output[-1])
+        self.assertEqual((result['methods'], result['failed']), ({key:['agentic']}, []))
+        library.router.return_value = ('keyword', [])
+        library.index.search.side_effect = None
+        library.index.search.return_value = [record['id']]
+        self.assertEqual((await library.search_knowledge(self.member, selection, 'ERR-43'))['methods'], {key:['keyword']})
+        library.index.search.return_value = []
+        self.assertEqual((await library.search_knowledge(self.member, selection, 'ERR-43'))['methods'], {key:['agentic']})
+        library.index.search.return_value = ['foreign']
+        self.assertTrue((await library.search_knowledge(self.member, selection, 'ERR-43'))['failed'])
+        library.router.side_effect = RuntimeError('synthetic routing failure')
+        self.assertEqual((await library.search_knowledge(self.member, selection, 'Backups?'))['methods'], {key:['agentic']})
+
+        self.catalog.change(key, 'disconnect', SourceCommand(revision=row['revision']))
+        worker.purge_analysis()
+        self.assertFalse(blobs)
+        await library.maintain()
+        managed.retire_entity.assert_awaited_once_with(scope)
+        managed.retire_topics.assert_awaited_once_with(scope)
+        self.assertFalse(self.state['retired'])
+
+    async def test_graph_failures_never_block_a_library(self):
+        from fde.graphs import GraphWriter
+        from fde.onboarding import SourceCommand
+
+        library, worker = self.pipeline()
+        worker.graphs = GraphWriter(worker.index, None)
+        worker.graphs.topics = AsyncMock(side_effect=RuntimeError('synthetic'))
+        library.managed = AsyncMock(enabled=False)
+        library.managed.prepare.side_effect = ingestion.IngestionError('search_unavailable')
+        data = pdf()
+        key, revision = self.draft([('Files/test.pdf', data)])
+        self.catalog.quarantine(key, revision, 0, data)
+        self.scan(key)
+        await library.publish(key, SourceCommand(revision=self.state['sources'][key]['revision'], reviewed=True))
+        await worker.process(self.queue.pop())
+        await library.maintain()
+        row = self.state['sources'][key]
+        self.assertEqual((row['status'], row['graphs']['topic'], row['graphs']['entity']), ('Ready', False, None))
+        self.assertEqual(library.search_methods(self.member, {key:row['revision']}), {key:['keyword', 'hybrid', 'agentic']})
+
     async def test_graphify_expands_github_chat_with_authorized_original_lines(self):
         from fastapi import HTTPException
         from fde import dialogue
@@ -5822,6 +5908,114 @@ class SearchContract(unittest.IsolatedAsyncioTestCase):
             with patch.dict(target, changes), self.assertRaises(ingestion.IngestionError):
                 await index.retrieve(scope, 'test', source=scope.source, acl=scope.acl)
 
+    async def test_managed_graph_contracts_and_direct_search(self):
+        import httpx
+        import numpy
+        from fde.foundry_index import FoundryIndex
+        from fde.graphs import CLASSES, RELATIONS, ManagedGraphs, ontology, topic_documents
+        from fde.indexing import Scope, identifier
+
+        terms = json.loads(ontology())['@graph']
+        self.assertEqual(len(terms), len(CLASSES)+len(RELATIONS))
+        self.assertTrue(all({source, target} <= CLASSES.keys() for source, target, _ in RELATIONS.values()))
+        scope = Scope('tenant:api', 'plans', 1, 'group:platform')
+        random = numpy.random.default_rng(1)
+        records = [dict(id=identifier(number), generated=False, content='text',
+                        vector=(numpy.eye(3)[number % 3] + random.normal(0, 0.01, 3)).tolist()) for number in range(30)]
+        topics = topic_documents(scope, records)
+        self.assertEqual(topics, topic_documents(scope, records))
+        self.assertEqual(sum(item['passages'] for item in topics), 30)
+        for axis in range(3):
+            self.assertGreater(max(item['object_vector'][axis] for item in topics), 0.99)
+        self.assertEqual(topic_documents(scope, records[:7]), [])
+
+        definitions, searches, usage = {}, [], dict(usage=3, quota=15)
+        hit = dict(id=records[0]['id'], scope=scope.name, source=scope.source, version=1, acl=scope.acl)
+        account = '/subscriptions/x/resourceGroups/g/providers/Microsoft.Storage/storageAccounts/stexample'
+        blob_url = f"https://stexample.blob.core.windows.net/graphs/{scope.name}/{records[0]['id']}.txt"
+        edge = dict(id='edge', subject_id='a', object_id='b', chunk_id='chunk')
+        chunk, lookups = dict(uid='chunk', blob_url=blob_url), []
+        status = dict(lastSynchronizationState=dict(endTime='done', itemsUpdatesFailed=0, itemsUpdatesProcessed=30))
+
+        def handle(request):
+            path, version = request.url.path, request.url.params['api-version']
+            body = json.loads(request.content) if request.content else None
+            if path == '/servicestats':
+                return httpx.Response(200, json=dict(counters=dict(indexesCount=usage)))
+            if path.endswith('/status'):
+                return httpx.Response(200, json=status)
+            if path == "/indexes('made-graph')/docs/search":
+                lookups.append(body)
+                return httpx.Response(200, json=dict(value=[] if 'missing' in body['search'] else [edge]))
+            if path.endswith("-entity-index')/docs/search"):
+                return httpx.Response(200, json=dict(value=[chunk]))
+            if path.endswith('/docs/search'):
+                searches.append((version, body))
+                return httpx.Response(200, json=dict(value=[hit]))
+            if request.method == 'PUT':
+                changed = path in definitions
+                self.assertIn('if-match' if changed else 'if-none-match', request.headers)
+                definitions[path] = body
+                if 'azureBlobParameters' in body:
+                    body['azureBlobParameters']['createdResources'] = dict(graphIndex='made-graph')
+                return httpx.Response(204) if changed else httpx.Response(201, json=body)
+            if request.method == 'DELETE':
+                del definitions[path]
+                return httpx.Response(204)
+            return httpx.Response(200, json=definitions[path], headers={'etag':'"v1"'}) if path in definitions else httpx.Response(404)
+
+        def identity():
+            return SimpleNamespace(get_token=AsyncMock(return_value=SimpleNamespace(token='test-only')))
+
+        index = FoundryIndex('example-search', 'example-model', configuration=identity(), reader=identity(),
+                             writer=None, embeddings=None, dimensions=3, transport=httpx.MockTransport(handle))
+        self.addAsyncCleanup(index.close)
+        graphs, authorize = ManagedGraphs(index, account, enabled=True), AsyncMock()
+        await index.prepare(scope)
+        self.assertTrue(await graphs.prepare(scope, authorize=authorize))
+        self.assertTrue(await graphs.link(scope, 'text', authorize=authorize))
+        content = definitions[f"/indexes('{scope.name}')"]
+        self.assertEqual(content['vectorSearch']['topicGraphProfiles'][0]['indexName'], scope.name+'-topics')
+        await index.inspect_index(scope)
+        query = dict(acl=scope.acl, source=scope.source)
+        for method in ('keyword', 'hybrid'):
+            self.assertEqual(await index.search(scope, 'code -X+1', method=method, **query), [hit['id']])
+        (topic_version, topic), (_, keyword), (hybrid_version, hybrid) = searches
+        self.assertEqual((topic_version, topic['vectorQueries'][0]['topicGraph']['kind']), ('2026-11-01-preview', 'diverse'))
+        self.assertEqual((keyword['search'], 'vectorQueries' in keyword), (r'code \-X\+1', False))
+        self.assertEqual((hybrid_version, hybrid['queryType'], len(hybrid['vectorQueries'])), ('2026-10-01', 'semantic', 1))
+        self.assertTrue(all("acl eq 'group:platform'" in body['filter'] for _, body in searches))
+        with patch.dict(hit, acl='group:other'), self.assertRaisesRegex(ingestion.IngestionError, 'unverified_reference'):
+            await index.search(scope, 'code', method='keyword', **query)
+
+        with patch.dict(usage, usage=13):
+            self.assertFalse(await graphs.start_entity(scope, authorize=authorize))
+        self.assertTrue(await graphs.start_entity(scope, authorize=authorize))
+        blob = definitions[f"/knowledgesources('{scope.name}-entity')"]['azureBlobParameters']
+        self.assertEqual((blob['containerName'], blob['folderPath']), ('graphs', scope.name))
+        with patch.dict(status, currentSynchronizationState=dict(startTime='now')):
+            self.assertIsNone(await graphs.finish_entity(scope, 30, authorize=authorize))
+        with self.assertRaisesRegex(ingestion.IngestionError, 'entity_extraction_failed'):
+            await graphs.finish_entity(scope, 31, authorize=authorize)
+        self.assertEqual(await graphs.finish_entity(scope, 30, authorize=authorize), 'made-graph')
+        repeated = dict(lastSynchronizationState=dict(endTime='next day', itemsUpdatesFailed=0, itemsUpdatesProcessed=0),
+                        statistics=dict(totalSynchronization=2, averageItemsProcessedPerSynchronization=15))
+        with patch.dict(status, repeated):
+            self.assertEqual(await graphs.finish_entity(scope, 30, authorize=authorize), 'made-graph')
+        found = await graphs.entities(scope, 'made-graph', records, ['Agent Subnet', 'a+b OR *'], authorize=authorize)
+        self.assertEqual(found, [records[0]['id']])
+        self.assertEqual([body['search'] for body in lookups], ['a b or', 'agent* subnet*', '*'])
+        self.assertIn("search.in(subject_id, 'a|b', '|')", lookups[-1]['filter'])
+        self.assertEqual(await graphs.entities(scope, 'made-graph', records, ['missing'], authorize=authorize), [])
+        self.assertEqual(await graphs.entities(scope, 'made-graph', records, [], authorize=authorize), [])
+        chunk['blob_url'] = blob_url.replace(scope.name, 'fde-other')
+        with self.assertRaisesRegex(ingestion.IngestionError, 'unverified_graph_reference'):
+            await graphs.entities(scope, 'made-graph', records, ['Agent'], authorize=authorize)
+        await graphs.retire_entity(scope)
+        await index.retire(scope)
+        await graphs.retire_topics(scope)
+        self.assertFalse(definitions)
+
     async def test_model_backed_single_source_and_drift(self):
         import httpx
         from fde.foundry_index import FoundryIndex
@@ -5883,7 +6077,7 @@ class SearchContract(unittest.IsolatedAsyncioTestCase):
             await index.retrieve(scope, 'Missing permission check', **query)
         self.assertFalse(retrieved)
         self.assertEqual(await index.retrieve(scope, 'Retention?', **query), ['chunk1'])
-        self.assertEqual(retrieved[0]['retrievalReasoningEffort'], dict(kind='low'))
+        self.assertEqual(retrieved[0]['retrievalReasoningEffort'], dict(kind='medium'))
         self.assertEqual(retrieved[0]['outputMode'], 'extractiveData')
         params, = retrieved[0]['knowledgeSourceParams']
         self.assertIn("acl eq 'group:platform'", params['filterAddOn'])

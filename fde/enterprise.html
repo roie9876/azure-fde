@@ -2730,6 +2730,11 @@ function answerActions(article,id) {
   return actions;
 }
 
+function searchMethods(turn) {
+  const labels={keyword:'Keyword',hybrid:'Semantic hybrid',agentic:'Agentic (medium)',topic:'Topic graph',entity:'Entity graph and semantic hybrid'};
+  return Object.entries(turn.methods||{}).map(([key,used])=>`${names([key])}: ${used.map(method=>labels[method]).join(', ')}`).join('; ');
+}
+
 function renderTurn(turn) {
   const article=document.createElement('article');
   const question=document.createElement('p');
@@ -2773,7 +2778,7 @@ function renderTurn(turn) {
     ['Trace ID',turn.trace_id],
     ['Research',turn.stages?.research],['Synthesis',turn.stages?.report],['Repair',turn.stages?.repair],
     ['Failure stage',turn.stages?.failed],['Reason',turn.stages?.cause],['Delivery',turn.stages?.delivery],
-    ['Retrieval',graphNames[turn.retrieval]],['Search time',turn.elapsed_ms!=null?`${turn.elapsed_ms} ms`:''],
+    ['Retrieval',graphNames[turn.retrieval]],['Search method',searchMethods(turn)],['Search time',turn.elapsed_ms!=null?`${turn.elapsed_ms} ms`:''],
     ['No match',turn.unmatched?.length?names(turn.unmatched):'']]) {
     if(!value)continue;
     const key=document.createElement('dt');
@@ -3675,6 +3680,8 @@ function renderSummary() {
     ['Cost drivers',folder&&!azure?'Local storage only. No cloud processing.':provider.cost],
     ['Revision',selected.revision],['Sync',syncReview?'Pending review':selected.sync_status],
     ['Search service',receipt?.service],['Search index',receipt?.index],['Verified passages',receipt?.chunks],
+    ['Topic graph',receipt?.graphs&&(receipt.graphs.topic?'Ready':'Not built')],
+    ['Entity graph',receipt?.graphs&&{off:'Off',building:'Building',ready:'Ready',failed:'Failed',skipped:'Skipped, Search is full'}[receipt.graphs.entity]],
     ['Foundry IQ',receipt?'Source and access probes passed at publication':null],
     [receipt?'Published':folder||azure?'Verified':'Last sample check',selected.last_success?new Date(selected.last_success).toLocaleString():null],
     ['Last index check',receipt?.checked_at?new Date(receipt.checked_at).toLocaleString():null]];

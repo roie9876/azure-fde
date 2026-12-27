@@ -17,6 +17,7 @@ from .external import UNSAFE_TEXT
 from .foundry_index import upload_delay
 from .graph_checks import (available_graphs, graph_binding, graph_container, graph_review, text_archive,
                            text_manifest, topic_comparison)
+from .graphs import BUILD_SECONDS, ENTITY_SECONDS
 from .identity import EnterpriseEntra
 from .ingestion import AnalysisThrottled, DOCUMENT_SEARCH, IMAGE_SEARCH, IMAGES, IngestionError, MAX_FOLDER_BYTES, MAX_UPLOAD_BYTES, check_signature, screen_file
 from .library import Library, unavailable
@@ -95,8 +96,9 @@ def snapshot(analysis, row, scope):
 
 
 class IngestionWorker:
-    def __init__(self, catalog, analysis, index, analyzer_factory, topic):
+    def __init__(self, catalog, analysis, index, analyzer_factory, topic, *, graphs=None, entity=False):
         self.catalog, self.analysis, self.index = catalog, analysis, index
+        self.graphs, self.entity = graphs, entity
         self.analyzer_factory, self.topic = analyzer_factory, topic
         self.repository_images = asyncio.Semaphore(1)
         self.polled = {}
@@ -277,8 +279,11 @@ class IngestionWorker:
                 events.info('publication stage=index_write status=started')
                 if await self.index.write_documents(scope, records, authorize=authorize) != len(records):
                     raise IngestionError('partial_index')
+                built = None
+                if self.graphs and lease - time() > BUILD_SECONDS + 90:
+                    built = await self.graphs.build(scope, records, entity=self.entity, authorize=authorize)
                 stage = 'verification_handoff'
-                await asyncio.to_thread(self.stage, job, 'Verifying', expected_lease=lease, lease=0)
+                await asyncio.to_thread(self.stage, job, 'Verifying', expected_lease=lease, lease=0, graphs=built)
                 events.info('publication stage=verification_handoff status=complete')
         except Exception as error:
             code = str(error) if isinstance(error, IngestionError) else ''
@@ -299,6 +304,8 @@ class IngestionWorker:
                 if not ref['key'].startswith(f"{item['id']}/{item['version']}/"):
                     raise IngestionError('invalid_retirement')
                 self.analysis.remove(ref)
+                if self.graphs and self.entity and item['index']:
+                    self.graphs.remove(item['index'])
             except Exception:
                 self.catalog.defer_cleanup(item)
                 raise
@@ -334,9 +341,11 @@ class IngestionWorker:
 
 
 class AzureLibrary:
-    def __init__(self, catalog, analysis, index, *, graphs=None, handoffs=None):
+    def __init__(self, catalog, analysis, index, *, graphs=None, handoffs=None, managed=None, router=None):
         self.catalog, self.analysis, self.index = catalog, analysis, index
         self.graphs = graphs
+        self.managed, self.router = managed, router
+        self.entity_checks = {}
         self.handoffs = handoffs or {}
         self.groups = catalog.groups
         self.queries = asyncio.Semaphore(3)
@@ -365,6 +374,8 @@ class AzureLibrary:
                         await asyncio.to_thread(fail, self.catalog, job, 'queue_unavailable')
                     else:
                         await self.dispatch(job, scope)
+        if self.managed and self.managed.enabled:
+            await self.advance_entities()
         if retired:
             try:
                 if retired['index']:
@@ -373,13 +384,59 @@ class AzureLibrary:
                             or scope.version != retired['version'] or scope.name != retired['index']):
                         raise IngestionError('invalid_retirement')
                     async with self.definitions:
+                        if self.managed:
+                            await self.managed.retire_entity(scope)
                         await self.index.retire(scope)
+                        if self.managed:
+                            await self.managed.retire_topics(scope)
                 await asyncio.to_thread(self.purge, retired)
             except Exception:
                 await asyncio.to_thread(self.catalog.defer_cleanup, retired)
                 raise
         if expired:
             await asyncio.to_thread(self.catalog.originals.discard, self.catalog, expired)
+
+    def pending_entities(self):
+        with self.catalog.transaction() as state:
+            return [(key, self.catalog.scope(row), row['graphs']) for key, row in state['sources'].items()
+                    if row['status'] == 'Ready' and (row.get('graphs') or {}).get('entity') == 'building'
+                    and self.entity_checks.get(key, 0) <= time()]
+
+    def record_entity(self, key, scope, value):
+        with self.catalog.transaction(write=True) as state:
+            row = state['sources'].get(key)
+            if row and row.get('index') == scope.name and (row.get('graphs') or {}).get('entity') == 'building':
+                row['graphs']['entity'] = value
+
+    async def advance_entities(self):
+        for key, scope, built in await asyncio.to_thread(self.pending_entities):
+            self.entity_checks[key] = time() + 60
+
+            async def authorize():
+                with self.catalog.transaction() as state:
+                    row = state['sources'].get(key)
+                    if not row or row['status'] != 'Ready' or self.catalog.scope(row) != scope:
+                        raise conflict()
+
+            result = None
+            try:
+                async with self.definitions:
+                    if time() >= built['until']:
+                        raise IngestionError('entity_extraction_failed')
+                    if not await self.managed.start_entity(scope, authorize=authorize):
+                        result = 'skipped'
+                    else:
+                        result = await self.managed.finish_entity(scope, built['texts'], authorize=authorize)
+            except Exception as error:
+                events.warning('publication stage=graph_entity status=%s', 'failed' if isinstance(error, IngestionError) else 'retrying')
+                if str(error) == 'entity_extraction_failed':
+                    async with self.definitions:
+                        await self.managed.retire_entity(scope)
+                    result = 'failed'
+            if result:
+                await asyncio.to_thread(self.record_entity, key, scope, result)
+                self.entity_checks.pop(key, None)
+                events.info('publication stage=graph_entity status=%s', result if result in ('failed', 'skipped') else 'ready')
 
     def purge(self, item):
         prefix = f"{item['id']}/{item['version']}/"
@@ -447,6 +504,11 @@ class AzureLibrary:
             await asyncio.to_thread(fail, self.catalog, job, 'search_binding_changed' if changed else 'publication_failed',
                                     lease=0, stage='search_setup')
             return False
+        if self.managed:
+            try:
+                await self.managed.prepare(scope, authorize=lambda: asyncio.to_thread(self.check_job, job, scope, 'Analyzing'))
+            except Exception:
+                events.warning('publication stage=graph_topics status=unavailable')
         try:
             await asyncio.to_thread(self.deliver, job, scope)
         except Exception:
@@ -468,13 +530,32 @@ class AzureLibrary:
         saved, records = snapshot(self.analysis, row, scope)
         return scope, saved['files'], records
 
-    def ready(self, job, metadata, counts):
+    def ready(self, job, metadata, counts, topic=False):
         with self.catalog.transaction(write=True) as state:
             row, scope = active(self.catalog, state, job, ('Verifying',))
             if not all(counts) or len(counts) != len(row['files']):
                 raise IngestionError('partial_index')
             receipt = dict(service=self.index.service, index=scope.name, version=scope.version, chunks=counts)
+            if row.get('graphs'):
+                entity = 'building' if row['graphs']['texts'] and self.managed and self.managed.enabled else None
+                row['graphs'].update(topic=topic, entity=entity, until=int(time())+ENTITY_SECONDS)
             row.update(job=None, last_success=now(), revision=row['revision']+1, status='Ready', tables=metadata, receipt=receipt)
+
+    def topics_built(self, job):
+        with self.catalog.transaction() as state:
+            row, _ = active(self.catalog, state, job, ('Verifying',))
+            return bool((row.get('graphs') or {}).get('topics'))
+
+    async def link_topics(self, job, scope, records, authorize):
+        if not self.managed or not await asyncio.to_thread(self.topics_built, job):
+            return False
+        try:
+            async with self.definitions, asyncio.timeout(45):
+                question = next(item['content'] for item in records if not item['generated'])[:400]
+                return await self.managed.link(scope, question, authorize=authorize)
+        except Exception:
+            events.warning('publication stage=graph_topics status=unavailable')
+            return False
 
     async def verify_job(self, job):
         stage = 'evidence_read'
@@ -494,6 +575,7 @@ class AzureLibrary:
             await authorize()
             stage = 'retrieval'
             await Library.verify(self, scope, records, authorize=authorize)
+            topic = await self.link_topics(job, scope, records, authorize)
             stage = 'finalization'
             counts = [0]*len(files)
             for record in records:
@@ -501,7 +583,7 @@ class AzureLibrary:
             metadata = [dict(position=number, sheet=table['sheet'], warnings=table['warnings'],
                              columns=[cell['value'] for cell in table['rows'][0]['cells']])
                         for number, evidence in enumerate(files) for table in evidence['tables']]
-            await asyncio.to_thread(self.ready, job, metadata, counts)
+            await asyncio.to_thread(self.ready, job, metadata, counts, topic)
             events.info('publication stage=finalization status=ready')
         except Exception as error:
             code = str(error) if isinstance(error, IngestionError) else ''
@@ -731,7 +813,7 @@ class AzureLibrary:
             self.resolve(user, selection)
         return documents, originals
 
-    def evidence(self, user, key, revision, hits=None, calculation=None, *, expand_code=False):
+    def evidence(self, user, key, revision, hits=None, calculation=None, *, expand_code=False, limit=5):
         with self.catalog.transaction() as state:
             row, scope = self.catalog.authorized(state, user, key, revision)
             personal = personal_repository(row)
@@ -761,7 +843,7 @@ class AzureLibrary:
                                location=f"{total['sheet']}!{total['cells'][0]} ({total['count']} matching rows)",
                                cells=total['cells'], text=f"Total {total['column']}: {total['value']}"))
         else:
-            for hit in hits[:5]:
+            for hit in hits[:limit]:
                 record = by_id[hit]
                 position = record['position']
                 result.append(dict(common, position=position, path=row['files'][position]['path'], location=record['location'],
@@ -784,20 +866,93 @@ class AzureLibrary:
     def preview(self, user, key, revision):
         return self.evidence(user, key, revision)[0]
 
+    def search_methods(self, user, selection):
+        methods = {}
+        with self.catalog.transaction() as state:
+            for key, revision in selection.items():
+                row, _ = self.catalog.authorized(state, user, key, revision)
+                built = (row.get('graphs') or {}) if self.managed else {}
+                methods[key] = ['keyword', 'hybrid', 'agentic']
+                if built.get('topic'):
+                    methods[key].append('topic')
+                if built.get('entity') not in (None, 'building', 'failed', 'skipped') and self.managed.enabled:
+                    methods[key].append('entity')
+        return methods
+
+    async def choose_method(self, question, methods):
+        """Return the method and any entity names. Agentic is the default when routing is off, fails or is uncertain."""
+        if not self.router:
+            return 'agentic', []
+        try:
+            async with asyncio.timeout(15):
+                choice, names = await self.router(question, sorted({name for names in methods.values() for name in names}))
+        except Exception:
+            events.warning('chat stage=routing status=unavailable')
+            return 'agentic', []
+        events.info('chat stage=routing method=%s', choice)
+        return choice, names
+
+    async def find(self, user, key, revision, scope, question, method, names):
+        def authorize():
+            return asyncio.to_thread(self.resolve, user, {key: revision})
+
+        async def agentic():
+            return await self.index.retrieve(scope, question, acl=scope.acl, source=key, authorize=authorize)
+
+        async def entities():
+            def load():
+                with self.catalog.transaction() as state:
+                    row, _ = self.catalog.authorized(state, user, key, revision)
+                return row['graphs']['entity'], snapshot(self.analysis, row, scope)[1]
+            graph, records = await asyncio.to_thread(load)
+            return await self.managed.entities(scope, graph, records, names, authorize=authorize)
+
+        if method == 'agentic':
+            return method, await agentic()
+        if method == 'entity':
+            # Hybrid search adds direct matches without a second call to the planner model.
+            related, passages = await asyncio.gather(entities(), self.index.search(
+                scope, question, acl=scope.acl, source=key, method='hybrid', authorize=authorize), return_exceptions=True)
+            for item in (related, passages):
+                if isinstance(item, HTTPException):
+                    raise item
+            if related and not isinstance(related, BaseException):
+                extra = [] if isinstance(passages, BaseException) else passages
+                return method, list(dict.fromkeys([*related[:7], *extra]))[:10]
+            reason = (str(related) if isinstance(related, IngestionError) else type(related).__name__
+                      if isinstance(related, BaseException) else 'empty')
+            events.warning('chat stage=retrieval method=entity status=fallback reason=%s', reason)
+            return 'agentic', await agentic()
+        try:
+            hits = await self.index.search(scope, question, acl=scope.acl, source=key, method=method, authorize=authorize)
+            if hits:
+                return method, hits
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+        events.warning('chat stage=retrieval method=%s status=fallback', method)
+        return 'agentic', await agentic()
+
     async def search_knowledge(self, user, selection, question, calculation=None):
         if not selection:
             raise HTTPException(422, 'Choose at least one library.')
+        available = await asyncio.to_thread(self.search_methods, user, selection)
+        choice, names = ('agentic', []) if calculation else await self.choose_method(question, available)
+        used = {}
 
         async def query(key, revision):
             async with self.queries:
                 try:
-                    async with asyncio.timeout(40):
+                    async with asyncio.timeout(150):
                         scopes = await asyncio.to_thread(self.resolve, user, {key: revision})
                         scope = scopes[key]
-                        hits = await self.index.retrieve(scope, question, acl=scope.acl, source=key,
-                            authorize=lambda: asyncio.to_thread(self.resolve, user, {key:revision}))
+                        method = choice if choice in available[key] else 'agentic'
+                        used[key], hits = await self.find(user, key, revision, scope, question, method, names)
                         total = calculation if calculation and calculation.source == key else None
-                        return await asyncio.to_thread(self.evidence, user, key, revision, hits, total, expand_code=True)
+                        graph = used[key] in ('entity', 'topic')
+                        return await asyncio.to_thread(self.evidence, user, key, revision, hits, total,
+                                                       expand_code=not graph, limit=10 if graph else 5)
                 except HTTPException:
                     raise
                 except Exception:
@@ -807,4 +962,5 @@ class AzureLibrary:
         await asyncio.to_thread(self.resolve, user, selection)
         failed = [dict(id=key, reason='search_failed') for key, batch in zip(selection, batches) if batch is None]
         return dict(failed=failed, searched=[key for key, batch in zip(selection, batches) if batch is not None],
+                    methods={key: [method] for key, method in used.items()},
                     citations=[] if failed else [item for batch in batches for item in batch])

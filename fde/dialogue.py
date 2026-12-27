@@ -583,6 +583,9 @@ class Dialogue:
             if extra['failed']:
                 result['failed'].extend(extra['failed'])
                 return
+            for source, methods in extra.get('methods', {}).items():
+                used = result.setdefault('methods', {}).setdefault(source, [])
+                used.extend(method for method in methods if method not in used)
             for item in extra['citations']:
                 if (item['source'], item.get('position')) not in image_keys and item not in result['citations']:
                     result['citations'].append(item)
@@ -888,7 +891,7 @@ class Dialogue:
 
         try:
             astra = getattr(self.model, 'name', None) == 'gpt-6.3-astra'
-            async with self.slots, asyncio.timeout(1740 if turn.deep_research else 480 if astra else 90):
+            async with self.slots, asyncio.timeout(1740 if turn.deep_research else 480 if astra else 240):
                 turn.status = 'searching'
                 private = await asyncio.to_thread(self.validate, user, turn.sources, turn.graph)
                 if private and self.collections is not None:

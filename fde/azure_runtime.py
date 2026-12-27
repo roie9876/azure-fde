@@ -1,10 +1,12 @@
 """Separate App Service entry points for the enterprise gateway and queue consumer."""
 
 import asyncio
+import json
 import logging
 import os
 import re
 from contextlib import AsyncExitStack, asynccontextmanager
+from contextvars import Context
 from functools import partial
 from ipaddress import ip_address
 from logging.handlers import RotatingFileHandler
@@ -24,6 +26,7 @@ from .azure_library import AzureLibrary, IngestionWorker, events
 from .azure_storage import AzureStorage, Copies
 from .external import ConnectorTrust, ExternalSources, approved_locations, github_assertion
 from .foundry_index import FoundryIndex
+from .graphs import CONTAINER, ROUTING, GraphWriter, ManagedGraphs, RetrievalChoice
 from .identity import EnterpriseEntra
 from .ingestion import ANALYZER_VERSION, LibraryAnalyzer
 from .onboarding import GROUPS
@@ -82,6 +85,8 @@ def settings(role):
         raise ValueError('The App Service or storage and AI resources do not match the K02 installation.')
     if role == 'gateway':
         gateway_proxies(os.getenv('FORWARDED_ALLOW_IPS', '127.0.0.1'))
+    if os.getenv('FDE_ENTITY_GRAPHS', '0') not in ('0', '1'):
+        raise ValueError('FDE_ENTITY_GRAPHS must be 0 or 1.')
     mode = os.getenv('FDE_FILE_SCAN_MODE', 'defender')
     group = os.getenv('WEBSITE_RESOURCE_GROUP', '')
     if mode == 'defender':
@@ -91,7 +96,7 @@ def settings(role):
             raise ValueError('Configure a dedicated Defender scan topic before activation.')
     elif mode != 'pilot' or not re.fullmatch(r'[\w.()-]{1,90}', group):
         raise ValueError('Expected a known file scan mode and App Service resource group.')
-    elif os.getenv('FDE_LIBRARY_RESOURCE_ID') or os.getenv('FDE_GRAPH_RELEASES'):
+    elif os.getenv('FDE_LIBRARY_RESOURCE_ID') or os.getenv('FDE_GRAPH_RELEASES') or os.getenv('FDE_ENTITY_GRAPHS') == '1':
         storage = f'/resourceGroups/{group}/providers/Microsoft.Storage/storageAccounts/stfdelib{suffix}'
         match = re.fullmatch(r'/subscriptions/([a-f0-9-]{36})'+re.escape(storage), os.getenv('FDE_LIBRARY_RESOURCE_ID', ''), re.I)
         if not match or not UUID(match[1]).int:
@@ -247,14 +252,21 @@ def create_gateway():
                          writer=None, reader=model.credential, embeddings=None)
     stack.push_async_callback(index.close)
     graphs = None
+    if catalog.scan_required:
+        group = re.split('/providers/', os.environ['FDE_SCAN_TOPIC'], maxsplit=1, flags=re.I)[0]
+        storage = group + '/providers/Microsoft.Storage/storageAccounts/' + catalog.store.account
+    else:
+        storage = os.getenv('FDE_LIBRARY_RESOURCE_ID', '')
     if releases:
-        if catalog.scan_required:
-            group = re.split('/providers/', os.environ['FDE_SCAN_TOPIC'], maxsplit=1, flags=re.I)[0]
-            storage = group + '/providers/Microsoft.Storage/storageAccounts/' + catalog.store.account
-        else:
-            storage = os.environ['FDE_LIBRARY_RESOURCE_ID']
         graphs = GraphReader(index, storage, releases)
-    library = AzureLibrary(catalog, analysis, index, graphs=graphs, handoffs=handoffs)
+
+    async def route(question, methods):
+        context = json.dumps(dict(methods=methods, question=question))
+        choice, _ = await asyncio.create_task(model.review(index.planner, ROUTING, context, RetrievalChoice), context=Context())
+        return (choice.method if choice.method in methods else 'agentic'), choice.names
+
+    library = AzureLibrary(catalog, analysis, index, graphs=graphs, handoffs=handoffs, router=route,
+                           managed=ManagedGraphs(index, storage, enabled=os.getenv('FDE_ENTITY_GRAPHS') == '1'))
     research = None
     if os.getenv('FDE_ENTERPRISE_RESEARCH') == '1':
         client = httpx.AsyncClient(timeout=httpx.Timeout(220, connect=10), trust_env=False)
@@ -294,7 +306,15 @@ def create_worker():
     index = FoundryIndex(os.environ['FDE_IQ_SERVICE'], account, configuration=None, reader=None,
                          writer=identity, embeddings=client.embeddings)
     stack.push_async_callback(index.close)
-    worker = IngestionWorker(catalog, analysis, index, lambda scan: LibraryAnalyzer(analyzer, scan=scan), catalog.scan_topic)
+    entity = os.getenv('FDE_ENTITY_GRAPHS') == '1'
+    container = None
+    if entity:
+        from azure.storage.blob import ContainerClient
+        credential = stack.enter_context(StorageIdentity(client_id=os.environ['FDE_IDENTITY_CLIENT_ID']))
+        container = stack.enter_context(ContainerClient(f"https://{os.environ['FDE_LIBRARY_ACCOUNT']}.blob.core.windows.net",
+            CONTAINER, credential=credential, retry_total=1, connection_timeout=10, read_timeout=30, logging_enable=False))
+    worker = IngestionWorker(catalog, analysis, index, lambda scan: LibraryAnalyzer(analyzer, scan=scan), catalog.scan_topic,
+                             graphs=GraphWriter(index, container), entity=entity)
 
     @asynccontextmanager
     async def lifespan(app):

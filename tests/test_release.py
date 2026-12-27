@@ -77,7 +77,7 @@ class EnterpriseFoundation(unittest.TestCase):
             return stage_template
 
         transport = compile_stage('transport', {'config'})
-        template = compile_stage('main', {'config', 'apiId', 'browserId', 'identityBindings', 'fileScanMode', 'turnTraceMonitorName', 'interactiveDeployment'})
+        template = compile_stage('main', {'config', 'apiId', 'browserId', 'identityBindings', 'fileScanMode', 'turnTraceMonitorName', 'interactiveDeployment', 'entityGraphs'})
         self.assertEqual(template['parameters']['interactiveDeployment']['defaultValue'], 'gpt-5.4-mini')
         self.assertNotIn('FDE_INTERACTIVE_DEPLOYMENT', str(template['outputs']['workerSettings']))
         self.assertEqual(template['parameters']['turnTraceMonitorName']['defaultValue'], '')

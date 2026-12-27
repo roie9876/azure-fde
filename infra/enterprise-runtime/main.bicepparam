@@ -2,6 +2,7 @@ using './main.bicep'
 
 param turnTraceMonitorName = ''
 param interactiveDeployment = 'gpt-5.4-mini'
+param entityGraphs = false
 
 param config = json(readEnvironmentVariable('FDE_K02_CONFIG'))
 param apiId = readEnvironmentVariable('FDE_ENTRA_API_ID')

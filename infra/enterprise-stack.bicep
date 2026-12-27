@@ -25,7 +25,7 @@ param chatSku string
 
 @minValue(1)
 @maxValue(1000)
-param chatCapacity int = 50
+param chatCapacity int = 200
 
 @minValue(1)
 @maxValue(1000)
