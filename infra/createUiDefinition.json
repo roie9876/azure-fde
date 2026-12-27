@@ -1,0 +1,172 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/0.1.2-preview/CreateUIDefinition.MultiVm.json#",
+  "handler": "Microsoft.Azure.CreateUIDef",
+  "version": "0.1.2-preview",
+  "parameters": {
+    "config": {
+      "isWizard": true,
+      "basics": {
+        "description": "**Azure FDE** is a private website where your team asks questions about Azure and about your own documents, and gets answers with sources.\n\nThis wizard creates everything it needs. When it finishes, one short command switches on sign-in. [See what is created and what it costs](https://github.com/roie9876/azure-fde#what-gets-created-in-azure).\n\nPick or create an **empty resource group** so you can remove everything later by deleting that group.",
+        "subscription": {
+          "constraints": {
+            "validations": [
+              {
+                "permission": "Microsoft.Authorization/roleAssignments/write",
+                "message": "You need the Owner role (or Contributor plus User Access Administrator) on this subscription or resource group."
+              }
+            ]
+          },
+          "resourceProviders": [
+            "Microsoft.Web",
+            "Microsoft.Search",
+            "Microsoft.CognitiveServices",
+            "Microsoft.Storage",
+            "Microsoft.KeyVault",
+            "Microsoft.ManagedIdentity",
+            "Microsoft.Network",
+            "Microsoft.Insights",
+            "Microsoft.OperationalInsights"
+          ]
+        },
+        "resourceGroup": {
+          "allowExisting": true
+        },
+        "location": {
+          "label": "Region",
+          "toolTip": "Everything is created in this region. The list shows only regions that offer all the AI services Azure FDE uses.",
+          "allowedValues": [
+            "swedencentral",
+            "westeurope",
+            "eastus",
+            "eastus2",
+            "southcentralus",
+            "westus",
+            "westus3",
+            "australiaeast",
+            "japaneast",
+            "southeastasia"
+          ]
+        }
+      }
+    },
+    "basics": [],
+    "steps": [
+      {
+        "name": "options",
+        "label": "Options",
+        "elements": [
+          {
+            "name": "intro",
+            "type": "Microsoft.Common.InfoBox",
+            "options": {
+              "icon": "Info",
+              "text": "The defaults suit a small team trying Azure FDE. You can continue without changing anything."
+            }
+          },
+          {
+            "name": "processing",
+            "type": "Microsoft.Common.OptionsGroup",
+            "label": "Where AI may process your text",
+            "defaultValue": "Same data zone",
+            "toolTip": "Your stored documents always stay in the region you chose. This setting is about where the AI model runs while it reads text.",
+            "constraints": {
+              "allowedValues": [
+                {
+                  "label": "Same data zone",
+                  "value": "DataZoneStandard"
+                },
+                {
+                  "label": "Any Azure region",
+                  "value": "GlobalStandard"
+                }
+              ],
+              "required": true
+            }
+          },
+          {
+            "name": "storage",
+            "type": "Microsoft.Common.OptionsGroup",
+            "label": "Document storage network",
+            "defaultValue": "Private",
+            "toolTip": "Private works where company policy blocks public storage, and adds about 25 USD a month. Public costs less and also builds relationship graphs from your documents (preview). Both require Microsoft sign-in.",
+            "constraints": {
+              "allowedValues": [
+                {
+                  "label": "Private",
+                  "value": "Private"
+                },
+                {
+                  "label": "Public",
+                  "value": "Public"
+                }
+              ],
+              "required": true
+            }
+          },
+          {
+            "name": "size",
+            "type": "Microsoft.Common.DropDown",
+            "label": "Website size",
+            "defaultValue": "Small (B1)",
+            "toolTip": "One App Service plan runs both the website and the document worker. You can change it later. If Azure reports no quota for this size, choose another size or region.",
+            "constraints": {
+              "allowedValues": [
+                {
+                  "label": "Small (B1)",
+                  "description": "Trying it out, a few people",
+                  "value": "B1"
+                },
+                {
+                  "label": "Medium (B2)",
+                  "description": "A small team",
+                  "value": "B2"
+                },
+                {
+                  "label": "Medium, newer hardware (P0v3)",
+                  "description": "A small team",
+                  "value": "P0v3"
+                },
+                {
+                  "label": "Large (P1v3)",
+                  "description": "Regular daily use",
+                  "value": "P1v3"
+                }
+              ],
+              "required": true
+            }
+          },
+          {
+            "name": "speed",
+            "type": "Microsoft.Common.Slider",
+            "label": "AI speed limit",
+            "min": 30,
+            "max": 300,
+            "subLabel": "thousand tokens per minute",
+            "defaultValue": 100,
+            "showStepMarkers": false,
+            "toolTip": "A ceiling, not a charge: you pay only for what is used. Lower it if Azure reports not enough model quota.",
+            "constraints": {
+              "required": false
+            }
+          },
+          {
+            "name": "data",
+            "type": "Microsoft.Common.InfoBox",
+            "options": {
+              "icon": "Warning",
+              "text": "Azure FDE is a pilot. Uploaded files are not scanned for viruses. Use trusted test documents, not confidential or customer data."
+            }
+          }
+        ]
+      }
+    ],
+    "outputs": {
+      "location": "[location()]",
+      "modelProcessing": "[steps('options').processing]",
+      "storageNetwork": "[steps('options').storage]",
+      "appServiceSize": "[steps('options').size]",
+      "chatCapacity": "[steps('options').speed]",
+      "embeddingCapacity": "[steps('options').speed]"
+    }
+  }
+}

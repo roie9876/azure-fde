@@ -26,15 +26,15 @@ output. The draw.io application itself is not bundled.
 
 ## Browser libraries
 
-The application ZIP contains the following unmodified browser libraries and
+The website package contains the following unmodified browser libraries and
 their license files. Source and notices are available from the linked projects.
 
-| Component | License | File inside the application ZIP |
+| Component | License | File inside `packages/workspace.zip` |
 | --- | --- | --- |
 | [Marked 18.4.1](https://github.com/markedjs/marked/tree/v18.4.1) | MIT | `node_modules/marked/LICENSE` |
 | [elkjs 0.12.2](https://github.com/kieler/elkjs) | Eclipse Public License 2.0 | `node_modules/elkjs/LICENSE.md` |
 
-The separate Enterprise gateway also includes [MSAL Browser 4.30.0](https://github.com/AzureAD/microsoft-authentication-library-for-js/tree/dev/lib/msal-browser) under the MIT license, with its notice at `node_modules/@azure/msal-browser/LICENSE`.
+It also includes [MSAL Browser 4.30.0](https://github.com/AzureAD/microsoft-authentication-library-for-js/tree/dev/lib/msal-browser) under the MIT license, with its notice at `node_modules/@azure/msal-browser/LICENSE`.
 
 ## Fluent UI System Icons
 

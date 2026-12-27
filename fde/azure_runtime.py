@@ -20,7 +20,7 @@ from azure.identity.aio import ManagedIdentityCredential, get_bearer_token_provi
 from fastapi import FastAPI
 from openai import AsyncOpenAI
 
-from . import indexing
+from . import indexing, setup_page
 from .azure_catalog import AzureCatalog
 from .azure_library import AzureLibrary, IngestionWorker, events
 from .azure_storage import AzureStorage, Copies
@@ -230,7 +230,13 @@ async def background(stack, role, *operations):
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
+def setup_pending():
+    return os.getenv('FDE_SETUP_PENDING') == '1'
+
+
 def create_gateway():
+    if setup_pending():
+        return setup_page.create_app()
     from . import dialogue, enterprise
     from .graph_checks import approved_graphs, approved_handoffs
     from .graph_reader import GraphReader
@@ -289,6 +295,8 @@ def create_gateway():
 
 
 def create_worker():
+    if setup_pending():
+        return setup_page.create_app()
     auth = settings('worker')
     from azure.ai.contentunderstanding.aio import ContentUnderstandingClient
 

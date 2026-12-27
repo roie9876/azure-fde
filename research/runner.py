@@ -1,6 +1,7 @@
-"""Focused research shared by the local worker and the Foundry pilot adapter."""
+"""Focused public research used by the hosted agent."""
 
 import asyncio
+import json
 import os
 from time import monotonic
 from types import SimpleNamespace
@@ -17,6 +18,18 @@ from research import agent, focused, local_skills, solo, solo_web
 JOB_SECONDS = agent.DESIGN_SECONDS
 STANDARD_SECONDS = agent.HOSTED_SECONDS
 TRACE_NOTICE = 'public-turn-v1'
+
+
+async def body(request):
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > solo_web.ATTACHMENT_REQUEST_BYTES:
+            raise HTTPException(413, 'Question and file exceed the request limit.')
+        raw.extend(chunk)
+    try:
+        return json.loads(raw)
+    except (ValueError, RecursionError):
+        raise HTTPException(422, 'Expected a JSON question.') from None
 
 
 def prepare(payload):

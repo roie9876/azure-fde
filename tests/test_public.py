@@ -1,101 +1,160 @@
-"""Offline contract checks for the public application and deployment."""
+"""Offline checks for the installer, packages and setup page."""
 
+import importlib.util
 import json
-import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from zipfile import ZipFile
+from urllib.parse import quote
 
 import httpx
-import yaml
 
-from fde import version
-from fde.runtime import SourceError, public_question
-from research import agent, app_service, topology
+from infra import build
 
 
-class PublicAgent(unittest.IsolatedAsyncioTestCase):
-    async def test_site(self):
-        host = 'example.azurewebsites.net'
-        settings = dict(WEBSITE_HOSTNAME=host, FDE_AUTH_MODE='public', FDE_MANAGED_IDENTITY='1',
-                        FDE_RUN_LIVE='1', FDE_SCOPES='chat', OTEL_SDK_DISABLED='true',
-                        FDE_ACCOUNT='example', FDE_DEPLOYMENT='gpt-5.4-mini', FDE_PUBLIC_DAILY_TURNS='1')
+ROOT = Path(__file__).resolve().parents[1]
+RAW = 'https://raw.githubusercontent.com/roie9876/azure-fde/main/'
 
-        async def answer(model, question, **options):
-            self.assertTrue(options['focused'])
-            self.assertFalse(options['web'])
-            return dict(text='Synthetic answer.', citations={}, activity=[], usage=options['trace'].usage)
 
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, settings, clear=True), \
-                patch.object(app_service, 'USAGE', Path(directory)), patch.object(agent, 'run', answer):
-            for unlimited in (False, True):
-                os.environ['FDE_PUBLIC_UNLIMITED'] = '1' if unlimited else '0'
-                app = app_service.create_app()
-                async with app.router.lifespan_context(app), httpx.AsyncClient(
-                        base_url=f'https://{host}', transport=httpx.ASGITransport(app=app),
-                        headers={'x-fde': 'workspace', 'origin': f'https://{host}'}) as client:
-                    page = (await client.get('/')).raise_for_status().text
-                    self.assertIn('Azure FDE', page)
-                    self.assertNotIn('id="confirm"', page)
-                    for route in ('/healthz', '/icons.svg', '/api/solo/skills', '/fde-layout.js',
-                                  '/fde-topology.js', '/fde-azure2/vm.svg', '/solo-markdown.js'):
-                        (await client.get(route)).raise_for_status()
-                    config = (await client.get('/api/solo')).raise_for_status().json()
-                    self.assertTrue(config['version'].startswith(version.VERSION))
-                    self.assertEqual((await client.get('/healthz')).json()['version'], config['version'])
-                    self.assertEqual(config['public_daily_turns'], None if unlimited else 1)
-                    self.assertEqual(config['research']['max_web'], 0)
-                    self.assertEqual((await client.get('/api/solo', headers={'origin': 'https://example.org'})).status_code, 403)
-                    request = dict(question='What is Azure Storage?', public_metered=True)
-                    blocked = await client.post('/api/solo', json=dict(request, web_search=True))
-                    self.assertEqual(blocked.status_code, 422)
-                    result = (await client.post('/api/solo', json=request)).raise_for_status().json()
-                    self.assertEqual(result['text'], 'Synthetic answer.')
-                    again = await client.post('/api/solo', json=request)
-                    self.assertEqual(again.status_code, 200 if unlimited else 429)
+def resources(template):
+    items = template['resources']
+    for item in items.values() if isinstance(items, dict) else items:
+        yield item
+        if item['type'] == 'Microsoft.Resources/deployments':
+            yield from resources(item['properties']['template'])
 
-    def test_public_content(self):
-        with self.assertRaises(SourceError):
-            public_question('Use my customer email: example@example.org')
-        invalid = 'Recommendation.\n```fde-topology\n{"nodes":[],"edges":[]}\n```'
-        self.assertEqual(topology.extract(invalid), ('Recommendation.', {'topology_error': True}))
 
-    def test_hosted_delivery(self):
-        root = Path(__file__).resolve().parents[1]
-        template = json.loads((root / 'infra/azuredeploy.json').read_text())
-        self.assertEqual(template['parameters']['dailyTurns']['defaultValue'], 10)
-        self.assertEqual(set(template['outputs']), {'config'})
-        resources = {item['type']: item for item in template['resources']}
-        self.assertIn('Microsoft.CognitiveServices/accounts/projects', resources)
-        self.assertIn('Microsoft.CognitiveServices/accounts/deployments', resources)
-        self.assertIn('Microsoft.CognitiveServices/accounts/projects/connections', resources)
-        runtime = next(item['properties']['template']['resources'] for item in template['resources']
-                       if item['type'] == 'Microsoft.Resources/deployments' and 'fde-runtime-' in item['name'])
-        settings = {item['type']: item.get('properties', {}) for item in runtime}
-        for kind in ('Microsoft.KeyVault/vaults', 'Microsoft.Storage/storageAccounts'):
-            self.assertEqual(settings[kind]['publicNetworkAccess'], 'Enabled')
-            self.assertEqual(settings[kind]['networkAcls']['defaultAction'], 'Allow')
-        self.assertEqual(settings['Microsoft.Storage/storageAccounts/blobServices/containers']['publicAccess'], 'None')
-        self.assertTrue(settings['Microsoft.KeyVault/vaults']['enableRbacAuthorization'])
-        self.assertFalse(settings['Microsoft.Storage/storageAccounts']['allowSharedKeyAccess'])
-        self.assertFalse(settings['Microsoft.Storage/storageAccounts']['allowBlobPublicAccess'])
-        with ZipFile(root / 'infra/fde.zip') as web:
-            self.assertIn('pilot/remote.py', web.namelist())
-            self.assertNotIn('hosted/worker.py', web.namelist())
-            self.assertNotIn('pilot/documents.py', web.namelist())
-            self.assertIn(b'public-turn-v1', web.read('research/solo.html'))
-        manifest = yaml.safe_load((root / 'pilot/azure.yaml').read_text())
-        worker = manifest['services']['fde-background-pilot']
-        flags = {setting['name']: setting['value'] for setting in worker['environmentVariables']}
-        self.assertEqual(flags['FDE_PDF_ANALYZER'], 'prebuilt-layout')
-        self.assertEqual(flags['FDE_TRACE_PUBLIC_TURNS'], '1')
-        self.assertEqual(flags['OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT'], 'false')
-        self.assertIn('379c52cb-64de-498c-8b5b-c6170d6c49d4', (root / 'infra/modules/role-assignments.bicep').read_text())
-        site = (root / 'infra/modules/app-service.bicep').read_text()
-        self.assertIn('FDE_TRACE_PUBLIC_TURNS', site)
-        self.assertIn('pilot.app:create_app', site)
-        self.assertIn('@Microsoft.KeyVault(', site)
-        self.assertNotIn('ApplicationInsightsAgent_EXTENSION_VERSION', site)
-        self.assertNotIn('FDE_ACCOUNT', site)
+class Installer(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.template = json.loads((ROOT / 'infra/azuredeploy.json').read_text(encoding='utf-8'))
+        self.wizard = json.loads((ROOT / 'infra/createUiDefinition.json').read_text(encoding='utf-8'))['parameters']
+
+    def test_wizard_matches_template(self):
+        parameters = self.template['parameters']
+        self.assertLessEqual(self.wizard['outputs'].keys(), parameters.keys())
+        self.assertTrue(all('defaultValue' in item for item in parameters.values()))
+        self.assertEqual(set(self.wizard['config']['basics']['location']['allowedValues']), set(parameters['location']['allowedValues']))
+        elements = {item['name']: item for step in self.wizard['steps'] for item in step['elements']}
+        for name, parameter in [('processing', 'modelProcessing'), ('storage', 'storageNetwork'), ('size', 'appServiceSize')]:
+            offered = {item['value'] for item in elements[name]['constraints']['allowedValues']}
+            self.assertLessEqual(offered, set(parameters[parameter]['allowedValues']))
+
+    def test_services_use_sign_in_instead_of_keys(self):
+        found = {}
+        for item in resources(self.template):
+            found.setdefault(item['type'], []).append(item.get('properties', {}))
+        storage, = found['Microsoft.Storage/storageAccounts']
+        self.assertFalse(storage['allowSharedKeyAccess'] or storage['allowBlobPublicAccess'])
+        for kind in ('Microsoft.Search/searchServices', 'Microsoft.CognitiveServices/accounts'):
+            self.assertTrue(all(item['disableLocalAuth'] is True for item in found[kind]), kind)
+        for container in found['Microsoft.Storage/storageAccounts/blobServices/containers']:
+            self.assertEqual(container['publicAccess'], 'None')
+        self.assertTrue(found['Microsoft.KeyVault/vaults'][0]['enableRbacAuthorization'])
+        self.assertTrue(all(item['httpsOnly'] is True for item in found['Microsoft.Web/sites']))
+        self.assertTrue(all(item == {'allow': False} for item in found['Microsoft.Web/sites/basicPublishingCredentialsPolicies']))
+
+    def test_packages_match_source(self):
+        for name, role in build.PACKAGES.items():
+            build.package_role(role, ROOT / f'packages/{name}.zip', check=True)
+
+    def test_readme_button(self):
+        page = (ROOT / 'README.md').read_text(encoding='utf-8')
+        target = ('https://portal.azure.com/#create/Microsoft.Template/uri/' + quote(RAW + 'infra/azuredeploy.json', safe='')
+                  + '/createUIDefinitionUri/' + quote(RAW + 'infra/createUiDefinition.json', safe=''))
+        self.assertIn(target, page)
+        from fde.setup_page import COMMAND
+        self.assertIn(COMMAND, page)
+        self.assertEqual(self.template['outputs']['finishCommand']['value'], COMMAND)
+
+    async def test_site_stays_closed_until_setup_finishes(self):
+        from fde import azure_runtime
+
+        with patch.dict('os.environ', {'FDE_SETUP_PENDING': '1'}, clear=True):
+            for create in (azure_runtime.create_gateway, azure_runtime.create_worker):
+                async with httpx.AsyncClient(base_url='https://example.test', transport=httpx.ASGITransport(app=create())) as client:
+                    self.assertIn('One step left', (await client.get('/')).raise_for_status().text)
+                    self.assertEqual((await client.get('/healthz')).json(), {'ready': True, 'setup': 'pending'})
+                    self.assertEqual((await client.get('/api/session')).status_code, 404)
+        with patch.dict('os.environ', {}, clear=True), self.assertRaises(ValueError):
+            azure_runtime.create_gateway()
+
+
+class FinishSetup(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('finish_setup', ROOT / 'finish-setup.py')
+        self.setup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.setup)
+
+    def test_choice(self):
+        one = dict(name='fde-workspace-a', resourceGroup='rg-one', location='swedencentral')
+        two = dict(one, resourceGroup='rg-two')
+        self.assertIs(self.setup.choose([one], None), one)
+        self.assertIs(self.setup.choose([one, two], 'RG-Two'), two)
+        with self.assertRaises(self.setup.SetupError):
+            self.setup.choose([], None)
+        with patch('builtins.input', return_value='9'), patch('builtins.print'), self.assertRaises(self.setup.SetupError):
+            self.setup.choose([one, two], None)
+
+    def test_upload_is_not_repeated_after_a_timeout(self):
+        done = dict(complete=True, status=4)
+        records, posts = [dict(done, id='old', received_time='1')], []
+
+        class Azure:
+            def arm(self, method, route, body=None, **options):
+                return dict(properties=dict(hostNameSslStates=[dict(name='x.scm.example', hostType='Repository')], appCommandLine='start'))
+
+            def send(self, method, url, **options):
+                if method == 'GET':
+                    return list(records)
+                posts.append(url)
+                records.append(dict(done, id=f'new{len(posts)}', received_time=str(len(posts) + 1)))
+                raise setup.SetupError('504')
+
+        setup = self.setup
+        with patch.object(setup.time, 'sleep'), patch('builtins.print'):
+            app = setup.App(Azure(), '/site')
+            app.upload(b'zip', 'start')
+            app.wait()
+            self.assertEqual(posts, ['https://x.scm.example/api/publish?type=zip&async=true'])
+            records[-1].update(status=3, status_text='Deployment has been stopped due to SCM container restart.')
+            app.wait()
+            self.assertEqual(len(posts), 2)
+            records[-1].update(status=3, status_text='pip failed')
+            with self.assertRaises(setup.SetupError):
+                app.wait()
+
+    def test_settings_are_kept(self):
+        calls = []
+
+        class Azure:
+            def arm(self, method, route, body=None, **options):
+                calls.append((method, body))
+                return dict(properties=dict(KEEP='1', FDE_SETUP_PENDING='1'))
+
+        self.setup.configure(Azure(), '/site', dict(ADDED='2'), remove=('FDE_SETUP_PENDING',))
+        self.assertEqual(calls[-1], ('PUT', dict(properties=dict(KEEP='1', ADDED='2'))))
+
+    def test_sign_in_is_limited_to_assigned_people(self):
+        sent = []
+
+        class Azure:
+            def graph(self, method, route, body=None, missing=False, **options):
+                sent.append((method, route, body))
+                if route.startswith('applications(') and method == 'GET':
+                    return dict(id='object', appId='api' if 'api' in route else 'browser')
+                if route.startswith('servicePrincipals(appId'):
+                    return None
+                if route.endswith('appRoleAssignedTo?$top=999'):
+                    return dict(value=[])
+                return dict(id='service')
+
+        self.assertEqual(self.setup.sign_in(Azure(), '/subscriptions/x/resourceGroups/y', 'suffix', 'site.example', 'person'), ('api', 'browser'))
+        created = {body['appId']: body for method, route, body in sent if route == 'servicePrincipals'}
+        self.assertTrue(created['api']['appRoleAssignmentRequired'])
+        self.assertEqual(sum(route.endswith('/appRoleAssignedTo') for _, route, _ in sent), 3)
+        redirects = [body['spa']['redirectUris'] for _, _, body in sent if body and 'spa' in body]
+        self.assertEqual(redirects, [['https://site.example/auth/return', 'https://site.example/']])
+
+
+if __name__ == '__main__':
+    unittest.main()

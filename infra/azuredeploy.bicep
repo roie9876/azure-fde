@@ -1,213 +1,380 @@
 targetScope = 'resourceGroup'
 
-@description('Choose a region with Hosted Agents, Global Standard model quota and App Service B1.')
-param location string = resourceGroup().location
+metadata name = 'Azure FDE'
+metadata description = 'Creates every Azure resource Azure FDE needs and installs the app. Sign-in is switched on afterwards with one command.'
 
-@description('Only for migrating a known FDE deployment. Leave empty for an independent installation.')
-param reuse object = {}
-
-@description('On a repeat foundation deployment, keep the existing vault and storage tags, including governance tags.')
-param preserveRuntimeTags bool = false
-
-@description('Optional object ID of the deploying user needing Foundry User on a new project.')
-param publisherId string = ''
-
-@description('OpenAI model to deploy in Microsoft Foundry. Access and Global Standard quota vary by subscription and region.')
+@description('Azure region for all resources.')
 @allowed([
-  'gpt-5.4-mini'
-  'gpt-6.3-astra'
+  'swedencentral'
+  'westeurope'
+  'eastus'
+  'eastus2'
+  'southcentralus'
+  'westus'
+  'westus3'
+  'australiaeast'
+  'japaneast'
+  'southeastasia'
 ])
-param model string = 'gpt-5.4-mini'
+param location string = 'swedencentral'
 
-@description('Global Standard model capacity units to allocate from your regional quota. Inference is billed by use.')
-@minValue(1)
+@description('Where AI models may process your text. DataZoneStandard stays inside the EU or US data zone of the chosen region where one exists. GlobalStandard can use any Azure region.')
+@allowed(['DataZoneStandard', 'GlobalStandard'])
+param modelProcessing string = 'DataZoneStandard'
+
+@description('Speed limit of the chat model, in thousands of tokens per minute. This is a ceiling, not a charge.')
+@minValue(30)
 @maxValue(1000)
-param modelCapacity int = 50
+param chatCapacity int = 100
 
-@description('Public HTTPS site without sign-in: anyone can consume these shared attempts per UTC day, including rejected questions. This is not a spending cap.')
-@minValue(1)
-@maxValue(100)
-param dailyTurns int = 10
+@description('Speed limit of the document indexing model, in thousands of tokens per minute.')
+@minValue(10)
+@maxValue(1000)
+param embeddingCapacity int = 100
 
-var versions = {
-  'gpt-5.4-mini': '2026-03-17'
-  'gpt-6.3-astra': '2026-12-11'
+@description('Private keeps document storage on a private network and works where company policy blocks public storage. Public costs less and adds the preview relationship graphs. Both require Microsoft sign-in.')
+@allowed(['Private', 'Public'])
+param storageNetwork string = 'Private'
+
+@description('App Service size shared by the website and the document worker.')
+@allowed(['B1', 'B2', 'B3', 'P0v3', 'P1v3'])
+param appServiceSize string = 'B1'
+
+var suffix = uniqueString(resourceGroup().id, 'azure-fde-enterprise')
+var tags = { application: 'azure-fde-enterprise' }
+var workspaceName = 'fde-workspace-${suffix}'
+var workerName = 'fde-ingest-${suffix}'
+var isPrivate = storageNetwork == 'Private'
+
+func role(id string) string => subscriptionResourceId('Microsoft.Authorization/roleDefinitions', id)
+
+module configuration './modules/managed-identity.bicep' = {
+  name: 'fde-config-${suffix}'
+  params: { managedIdentityName: 'id-fde-config-${suffix}', location: location, tags: tags }
 }
-var suffix = uniqueString(resourceGroup().id, 'azure-fde')
-var fresh = empty(reuse)
-var siteName = fresh ? 'fde-${suffix}' : reuse.site
-var planName = fresh ? 'asp-fde-${suffix}' : reuse.plan
-var identityName = fresh ? 'id-fde-${suffix}' : reuse.identity
-var accountName = fresh ? 'ai-fde-${suffix}' : reuse.account
-var projectName = fresh ? 'azure-fde' : reuse.project
-var foundryGroup = fresh ? resourceGroup().name : reuse.group
-var monitorName = fresh ? 'ai-monitor-${suffix}' : reuse.monitor
-var webMonitorName = fresh ? '' : reuse.webMonitor
-var vaultName = fresh ? 'kv-fde-${suffix}' : reuse.vault
-var storageName = 'stfde${suffix}'
-var tags = { application: 'azure-fde' }
 
-resource foundry 'Microsoft.CognitiveServices/accounts@2026-11-01' = if (fresh) {
-  name: accountName
-  kind: 'AIServices'
+module ingestion './modules/managed-identity.bicep' = {
+  name: 'fde-ingest-${suffix}'
+  params: { managedIdentityName: 'id-fde-ingest-${suffix}', location: location, tags: tags }
+}
+
+module retrieval './modules/managed-identity.bicep' = {
+  name: 'fde-read-${suffix}'
+  params: { managedIdentityName: 'id-fde-read-${suffix}', location: location, tags: tags }
+}
+
+resource vault 'Microsoft.KeyVault/vaults@2025-05-01' = {
+  name: 'kv-fdek-${suffix}'
   location: location
   tags: tags
+  properties: {
+    tenantId: tenant().tenantId
+    sku: { family: 'A', name: 'standard' }
+    publicNetworkAccess: 'Enabled'
+    enableRbacAuthorization: true
+    enableSoftDelete: true
+    softDeleteRetentionInDays: 7
+    accessPolicies: []
+  }
+}
+
+module library './modules/knowledge-storage.bicep' = {
+  name: 'fde-library-${suffix}'
+  params: {
+    name: 'stfdelib${suffix}'
+    location: location
+    tags: tags
+    configurationPrincipal: configuration.outputs.principalId
+    ingestionPrincipal: ingestion.outputs.principalId
+    retrievalPrincipal: retrieval.outputs.principalId
+    publicNetworkAccess: isPrivate ? 'Disabled' : 'Enabled'
+  }
+}
+
+module network './modules/private-storage.bicep' = if (isPrivate) {
+  name: 'fde-network-${suffix}'
+  params: {
+    suffix: suffix
+    location: location
+    tags: tags
+    storageName: library.outputs.config.account
+  }
+}
+
+resource search 'Microsoft.Search/searchServices@2025-05-01' = {
+  name: 'srch-fde-${suffix}'
+  location: location
+  tags: tags
+  sku: { name: 'basic' }
+  identity: { type: 'SystemAssigned' }
+  properties: {
+    disableLocalAuth: true
+    publicNetworkAccess: 'enabled'
+    semanticSearch: 'free'
+    partitionCount: 1
+    replicaCount: 1
+  }
+}
+
+resource foundry 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
+  name: 'ai-fdek-${suffix}'
+  location: location
+  tags: tags
+  kind: 'AIServices'
   sku: { name: 'S0' }
   identity: { type: 'SystemAssigned' }
   properties: {
+    customSubDomainName: 'ai-fdek-${suffix}'
     allowProjectManagement: true
-    customSubDomainName: accountName
     disableLocalAuth: true
     publicNetworkAccess: 'Enabled'
   }
 }
 
-resource project 'Microsoft.CognitiveServices/accounts/projects@2026-11-01' = if (fresh) {
+resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
   parent: foundry
-  name: projectName
+  name: 'fde-enterprise'
   location: location
   tags: tags
   identity: { type: 'SystemAssigned' }
   properties: { displayName: 'Azure FDE' }
 }
 
-resource inference 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = if (fresh) {
+resource chat 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = {
   parent: foundry
-  name: model
-  sku: {
-    name: 'GlobalStandard'
-    capacity: modelCapacity
-  }
+  name: 'gpt-5.4-mini'
+  sku: { name: modelProcessing, capacity: chatCapacity }
   properties: {
-    model: {
-      format: 'OpenAI'
-      name: model
-      version: versions[model]
-    }
+    model: { format: 'OpenAI', name: 'gpt-5.4-mini', version: '2026-03-17' }
   }
   dependsOn: [project]
 }
 
-resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = if (fresh) {
-  name: 'logs-fde-${suffix}'
+resource embedding 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = {
+  parent: foundry
+  name: 'text-embedding-3-large'
+  sku: { name: modelProcessing, capacity: embeddingCapacity }
+  properties: {
+    model: { format: 'OpenAI', name: 'text-embedding-3-large', version: '1' }
+  }
+  dependsOn: [chat]
+}
+
+module access './modules/knowledge-access.bicep' = {
+  name: 'fde-access-${suffix}'
+  params: {
+    searchName: search.name
+    foundryName: foundry.name
+    searchPrincipal: search.identity.principalId
+    configurationPrincipal: configuration.outputs.principalId
+    ingestionPrincipal: ingestion.outputs.principalId
+    retrievalPrincipal: retrieval.outputs.principalId
+  }
+  dependsOn: [embedding]
+}
+
+module runtimeAccess './enterprise-runtime/modules/access.bicep' = {
+  name: 'fde-runtime-access-${suffix}'
+  params: {
+    suffix: suffix
+    reader: retrieval.outputs.principalId
+    worker: ingestion.outputs.principalId
+    delivery: ''
+  }
+  dependsOn: [library, embedding]
+}
+
+module graphs './enterprise-runtime/graphs.bicep' = {
+  name: 'fde-graphs-${suffix}'
+  params: { suffix: suffix }
+  dependsOn: [library, search, ingestion]
+}
+
+resource logs 'Microsoft.OperationalInsights/workspaces@2025-02-01' = {
+  name: 'log-fdek-${suffix}'
   location: location
   tags: tags
   properties: {
     sku: { name: 'PerGB2018' }
     retentionInDays: 30
-    publicNetworkAccessForIngestion: 'Enabled'
-    publicNetworkAccessForQuery: 'Enabled'
-    features: { enableLogAccessUsingOnlyResourcePermissions: true }
   }
 }
 
-resource monitor 'Microsoft.Insights/components@2020-02-02' = if (fresh) {
-  name: monitorName
+resource monitor 'Microsoft.Insights/components@2020-02-02' = {
+  name: 'appi-fdek-${suffix}'
   location: location
   tags: tags
   kind: 'web'
   properties: {
     Application_Type: 'web'
-    WorkspaceResourceId: logs!.id
-    publicNetworkAccessForIngestion: 'Enabled'
-    publicNetworkAccessForQuery: 'Enabled'
-    DisableLocalAuth: true
+    WorkspaceResourceId: logs.id
   }
 }
 
-resource link 'Microsoft.CognitiveServices/accounts/projects/connections@2026-11-15-preview' = if (fresh) {
-  name: monitorName
-  parent: project
-  properties: {
-    category: 'AppInsights'
-    authType: 'ProjectManagedIdentity'
-    target: monitor!.id
-    isSharedToAll: false
-    metadata: { ApiType: 'Azure', ResourceId: monitor!.id }
-  }
+module insights './enterprise-runtime/modules/research-monitor.bicep' = {
+  name: 'fde-research-monitor-${suffix}'
+  params: { monitorName: monitor.name }
+  dependsOn: [embedding]
 }
 
-resource publisher 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (fresh && !empty(publisherId)) {
-  name: guid(project!.id, publisherId, 'publish-agent')
-  scope: project
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '53ca6127-db72-4b80-b1b0-d745d6d5456d')
-    principalId: publisherId
-    principalType: 'User'
-  }
-}
-
-resource projectTelemetry 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (fresh) {
-  name: guid(project!.id, monitor!.id, 'publish-telemetry')
+resource publishProject 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(monitor.id, project.id, 'publish-enterprise-project')
   scope: monitor
   properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '3913510d-42f4-4e42-8a64-420c390055eb')
-    principalId: project!.identity.principalId
+    principalId: project.identity.principalId
     principalType: 'ServicePrincipal'
+    roleDefinitionId: role('3913510d-42f4-4e42-8a64-420c390055eb')
   }
 }
 
-module identity './modules/managed-identity.bicep' = if (fresh) {
-  name: 'identity-${suffix}'
-  params: {
-    managedIdentityName: identityName
-    location: location
-    tags: tags
+resource invoke 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(project.id, 'id-fde-read-${suffix}', 'invoke-enterprise-research')
+  scope: project
+  properties: {
+    principalId: retrieval.outputs.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: role('eed3b665-ab3a-47b6-8f48-c9382fb1dad6')
   }
 }
 
-resource existingIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = if (!fresh) {
-  name: identityName
-}
-
-module plan './modules/app-service-plan.bicep' = if (fresh) {
-  name: 'plan-${suffix}'
-  params: {
-    appServicePlanName: planName
-    location: location
-    tags: tags
+@description('Lets the person who deploys finish setup: document reader defaults and the research agent.')
+resource installer 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(foundry.id, deployer().objectId, 'finish-setup')
+  scope: foundry
+  properties: {
+    principalId: deployer().objectId
+    roleDefinitionId: role('53ca6127-db72-4b80-b1b0-d745d6d5456d')
   }
 }
 
-resource previousStorage 'Microsoft.Storage/storageAccounts@2025-06-01' existing = if (preserveRuntimeTags) {
-  name: storageName
-}
-
-resource previousVault 'Microsoft.KeyVault/vaults@2025-05-01' existing = if (preserveRuntimeTags) {
-  name: vaultName
-}
-
-module runtime './modules/runtime.bicep' = {
-  name: 'fde-runtime-${suffix}'
-  params: {
-    location: location
-    storageTags: preserveRuntimeTags ? union(tags, previousStorage!.tags ?? {}) : tags
-    vaultTags: preserveRuntimeTags ? union(tags, previousVault!.tags ?? {}) : tags
-    webPrincipalId: fresh ? identity!.outputs.principalId : existingIdentity!.properties.principalId
-    monitorGroup: foundryGroup
-    monitorName: monitorName
-    webMonitorName: webMonitorName
-    vaultName: vaultName
-    storageName: storageName
-  }
-  dependsOn: [monitor]
-}
-
-@description('Nonsecret deployment context for the Hosted Agent release and gateway.bicep.')
-output config object = {
+resource plan 'Microsoft.Web/serverfarms@2024-11-01' = {
+  name: 'asp-fdek-${suffix}'
   location: location
-  site: siteName
-  plan: planName
-  identity: identityName
-  group: foundryGroup
-  account: accountName
-  project: projectName
-  monitor: monitorName
-  webMonitor: webMonitorName
-  vault: vaultName
-  storage: storageName
-  model: model
-  dailyTurns: dailyTurns
-  unlimited: fresh ? false : reuse.unlimited
-  existingSite: !fresh
+  tags: tags
+  kind: 'linux'
+  sku: { name: appServiceSize, capacity: 1 }
+  properties: { reserved: true }
 }
+
+var shared = {
+  FDE_SETUP_PENDING: '1'
+  FDE_ENABLE_KNOWLEDGE: '1'
+  FDE_RUN_LIVE: '1'
+  FDE_PILOT_LIVE: '0'
+  FDE_AUTH_MODE: 'entra'
+  FDE_INSTALLATION_SUFFIX: suffix
+  FDE_ENTRA_TENANT_ID: tenant().tenantId
+  FDE_MANAGED_IDENTITY: '1'
+  FDE_LIBRARY_ACCOUNT: library.outputs.config.account
+  FDE_LIBRARY_RESOURCE_ID: resourceId('Microsoft.Storage/storageAccounts', 'stfdelib${suffix}')
+  FDE_ORIGINALS_CONTAINER: library.outputs.config.originals
+  FDE_ANALYSIS_CONTAINER: library.outputs.config.analysis
+  FDE_SOURCE_CATALOG: library.outputs.config.catalog
+  FDE_INGESTION_QUEUE: library.outputs.config.queue
+  FDE_FILE_SCAN_MODE: 'pilot'
+  FDE_ENTITY_GRAPHS: isPrivate ? '0' : '1'
+  FDE_IQ_SERVICE: search.name
+  FDE_ACCOUNT: foundry.name
+  FDE_DEPLOYMENT: chat.name
+  FDE_ANALYSIS_DEPLOYMENT: chat.name
+  FDE_EMBEDDING_DEPLOYMENT: embedding.name
+  FDE_TRACE_PUBLIC_TURNS: '0'
+  OTEL_SDK_DISABLED: 'true'
+  OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: 'false'
+  SCM_DO_BUILD_DURING_DEPLOYMENT: 'true'
+  ENABLE_ORYX_BUILD: 'true'
+  ORYX_DISABLE_COMPRESSION: 'true'
+}
+var workspaceSettings = union(shared, {
+  FDE_ENTERPRISE_ROLE: 'gateway'
+  FDE_INTERACTIVE_DEPLOYMENT: chat.name
+  FDE_IDENTITY_CLIENT_ID: retrieval.outputs.clientId
+  FDE_CONFIG_CLIENT_ID: configuration.outputs.clientId
+})
+var workerSettings = union(shared, {
+  FDE_ENTERPRISE_ROLE: 'worker'
+  FDE_IDENTITY_CLIENT_ID: ingestion.outputs.clientId
+  FDE_WORKSPACE_HOST: workspace.properties.defaultHostName
+})
+var siteDefaults = {
+  linuxFxVersion: 'PYTHON|3.12'
+  alwaysOn: true
+  http20Enabled: true
+  ftpsState: 'Disabled'
+  minTlsVersion: '1.2'
+  scmMinTlsVersion: '1.2'
+  remoteDebuggingEnabled: false
+}
+
+resource workspace 'Microsoft.Web/sites@2024-11-01' = {
+  name: workspaceName
+  location: location
+  tags: tags
+  kind: 'app,linux'
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: {
+      '${resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'id-fde-config-${suffix}')}': {}
+      '${resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'id-fde-read-${suffix}')}': {}
+    }
+  }
+  properties: {
+    serverFarmId: plan.id
+    httpsOnly: true
+    clientAffinityEnabled: false
+    virtualNetworkSubnetId: isPrivate ? network!.outputs.appsSubnet : null
+    siteConfig: union(siteDefaults, {
+      healthCheckPath: '/healthz'
+      appSettings: map(items(workspaceSettings), setting => { name: setting.key, value: setting.value })
+    })
+  }
+  dependsOn: [access, runtimeAccess, graphs, insights]
+
+  resource ftp 'basicPublishingCredentialsPolicies' = {
+    name: 'ftp'
+    properties: { allow: false }
+  }
+  resource scm 'basicPublishingCredentialsPolicies' = {
+    name: 'scm'
+    properties: { allow: false }
+    dependsOn: [ftp]
+  }
+}
+
+resource worker 'Microsoft.Web/sites@2024-11-01' = {
+  name: workerName
+  location: location
+  tags: tags
+  kind: 'app,linux'
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: {
+      '${resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'id-fde-ingest-${suffix}')}': {}
+    }
+  }
+  properties: {
+    serverFarmId: plan.id
+    httpsOnly: true
+    clientAffinityEnabled: false
+    virtualNetworkSubnetId: isPrivate ? network!.outputs.appsSubnet : null
+    siteConfig: union(siteDefaults, {
+      appSettings: map(items(workerSettings), setting => { name: setting.key, value: setting.value })
+    })
+  }
+
+  resource ftp 'basicPublishingCredentialsPolicies' = {
+    name: 'ftp'
+    properties: { allow: false }
+  }
+  resource scm 'basicPublishingCredentialsPolicies' = {
+    name: 'scm'
+    properties: { allow: false }
+    dependsOn: [ftp]
+  }
+}
+
+@description('Open this address after running the finish command.')
+output website string = 'https://${workspace.properties.defaultHostName}'
+
+@description('Paste this into Azure Cloud Shell to switch on sign-in.')
+output finishCommand string = 'curl -fsSL https://raw.githubusercontent.com/roie9876/azure-fde/main/finish-setup.py -o finish-setup.py && python3 finish-setup.py'

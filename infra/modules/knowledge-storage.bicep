@@ -7,6 +7,9 @@ param configurationPrincipal string
 param ingestionPrincipal string
 param retrievalPrincipal string
 
+@allowed(['Enabled', 'Disabled'])
+param publicNetworkAccess string = 'Enabled'
+
 resource library 'Microsoft.Storage/storageAccounts@2025-06-01' = {
   name: name
   location: location
@@ -14,7 +17,7 @@ resource library 'Microsoft.Storage/storageAccounts@2025-06-01' = {
   sku: { name: 'Standard_LRS' }
   kind: 'StorageV2'
   properties: {
-    publicNetworkAccess: 'Enabled'
+    publicNetworkAccess: publicNetworkAccess
     supportsHttpsTrafficOnly: true
     minimumTlsVersion: 'TLS1_2'
     allowBlobPublicAccess: false

@@ -21,9 +21,8 @@ from opentelemetry.trace import SpanKind, StatusCode
 
 from fde import learn
 from fde.runtime import FOUNDRY_SCOPE, RESEARCH_PHASES, SourceError, public_question
-from pilot.app import body
-from pilot.runner import JOB_SECONDS, Research, prepare
 from research import solo, topology
+from research.runner import JOB_SECONDS, Research, body, prepare
 
 
 NAME = 'fde-enterprise-research'

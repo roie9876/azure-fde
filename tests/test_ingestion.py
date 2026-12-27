@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -19,7 +20,12 @@ from azure.core.exceptions import HttpResponseError
 from pypdf import PdfWriter
 
 from fde import ingestion
-from infra.release import installation_profile
+
+
+def installation_settings(tenant, admin, admin_type='User'):
+    return dict(FDE_ENABLE_KNOWLEDGE='1', FDE_AUTH_MODE='entra', FDE_ENTRA_TENANT_ID=tenant, FDE_INITIAL_ADMIN_ID=admin,
+                FDE_INITIAL_ADMIN_TYPE=admin_type, FDE_TRACE_PUBLIC_TURNS='0',
+                OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT='false')
 
 
 PNG = b'\x89PNG\r\n\x1a\nsynthetic'
@@ -279,7 +285,7 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         from types import ModuleType
         import httpx
         from fde import azure_runtime
-        from infra.knowledge_check import package_role
+        from infra.build import package_role
 
         with patch.dict(os.environ, {}, clear=True), self.assertRaises(ValueError):
             azure_runtime.create_gateway()
@@ -309,8 +315,7 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
 
         suffix = 'abcdefgh12345'
         workspace = f'fde-workspace-{suffix}-a1b2c3d4e5f6.swedencentral-01.azurewebsites.net'
-        profile = installation_profile(enable_knowledge=True, tenant_id=self.auth.tenant, admin_id=str(uuid4()), admin_type='User')
-        env = dict(profile['settings'], FDE_ENTRA_API_ID=self.auth.audience, FDE_ENTRA_CLIENT_ID=str(uuid4()),
+        env = dict(installation_settings(self.auth.tenant, str(uuid4())), FDE_ENTRA_API_ID=self.auth.audience, FDE_ENTRA_CLIENT_ID=str(uuid4()),
                    FDE_CONFIG_CLIENT_ID=str(uuid4()), FDE_IDENTITY_CLIENT_ID=str(uuid4()), FDE_INSTALLATION_SUFFIX=suffix,
                WEBSITE_HOSTNAME=workspace, FDE_ENTERPRISE_ROLE='gateway',
                    WEBSITE_SITE_NAME='fde-workspace-'+suffix, WEBSITE_RESOURCE_GROUP='example', FDE_RUN_LIVE='1', FDE_MANAGED_IDENTITY='1',
@@ -2304,6 +2309,7 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         library.index.client.request.assert_not_awaited()
         library.index.retrieve.assert_not_awaited()
 
+    @unittest.skipUnless(importlib.util.find_spec('infra.knowledge_check'), 'Operator tool is not part of this copy')
     async def test_graph_handoff_requires_exact_text_and_named_reader(self):
         from dataclasses import replace
         from datetime import datetime
@@ -5357,6 +5363,7 @@ class GraphContract(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ingestion.IngestionError):
             await index.request(config, 'PUT', '/indexes', version='2026-11-01-preview')
 
+    @unittest.skipUnless(importlib.util.find_spec('infra.knowledge_check'), 'Operator tool is not part of this copy')
     def test_graph_metadata_matches_exact_corpus_without_activating_a_release(self):
         from fde.graph_checks import graph_container
         from infra.knowledge_check import graph_metadata
@@ -5387,6 +5394,7 @@ class GraphContract(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 graph_metadata(corpus, invalid, operator=operator)
 
+    @unittest.skipUnless(importlib.util.find_spec('infra.knowledge_check'), 'Operator tool is not part of this copy')
     def test_graph_metadata_cli_is_offline_redacted_and_distinct_from_runtime(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
@@ -6134,8 +6142,7 @@ class LibraryAnalysis(unittest.IsolatedAsyncioTestCase):
         process.wait.assert_awaited_once()
 
     def setUp(self):
-        settings = installation_profile(enable_knowledge=True, tenant_id=str(uuid4()), admin_id=str(uuid4()),
-                                        admin_type='Group')['settings']
+        settings = installation_settings(str(uuid4()), str(uuid4()), 'Group')
         settings.update(FDE_ANALYSIS_DEPLOYMENT='gpt-5.4-mini', FDE_EMBEDDING_DEPLOYMENT='text-embedding-3-large')
         self.enterContext(patch.dict(os.environ, settings, clear=True))
         self.client = AsyncMock()

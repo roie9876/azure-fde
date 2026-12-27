@@ -1,102 +1,221 @@
 {
   "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "languageVersion": "2.0",
   "contentVersion": "1.0.0.0",
   "metadata": {
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "6715784732702775273"
-    }
+      "templateHash": "7310084637631110133"
+    },
+    "name": "Azure FDE",
+    "description": "Creates every Azure resource Azure FDE needs and installs the app. Sign-in is switched on afterwards with one command."
   },
+  "functions": [
+    {
+      "namespace": "__bicep",
+      "members": {
+        "role": {
+          "parameters": [
+            {
+              "type": "string",
+              "name": "id"
+            }
+          ],
+          "output": {
+            "type": "string",
+            "value": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', parameters('id'))]"
+          }
+        }
+      }
+    }
+  ],
   "parameters": {
     "location": {
       "type": "string",
-      "defaultValue": "[resourceGroup().location]",
-      "metadata": {
-        "description": "Choose a region with Hosted Agents, Global Standard model quota and App Service B1."
-      }
-    },
-    "reuse": {
-      "type": "object",
-      "defaultValue": {},
-      "metadata": {
-        "description": "Only for migrating a known FDE deployment. Leave empty for an independent installation."
-      }
-    },
-    "preserveRuntimeTags": {
-      "type": "bool",
-      "defaultValue": false,
-      "metadata": {
-        "description": "On a repeat foundation deployment, keep the existing vault and storage tags, including governance tags."
-      }
-    },
-    "publisherId": {
-      "type": "string",
-      "defaultValue": "",
-      "metadata": {
-        "description": "Optional object ID of the deploying user needing Foundry User on a new project."
-      }
-    },
-    "model": {
-      "type": "string",
-      "defaultValue": "gpt-5.4-mini",
+      "defaultValue": "swedencentral",
       "allowedValues": [
-        "gpt-5.4-mini",
-        "gpt-6.3-astra"
+        "swedencentral",
+        "westeurope",
+        "eastus",
+        "eastus2",
+        "southcentralus",
+        "westus",
+        "westus3",
+        "australiaeast",
+        "japaneast",
+        "southeastasia"
       ],
       "metadata": {
-        "description": "OpenAI model to deploy in Microsoft Foundry. Access and Global Standard quota vary by subscription and region."
+        "description": "Azure region for all resources."
       }
     },
-    "modelCapacity": {
+    "modelProcessing": {
+      "type": "string",
+      "defaultValue": "DataZoneStandard",
+      "allowedValues": [
+        "DataZoneStandard",
+        "GlobalStandard"
+      ],
+      "metadata": {
+        "description": "Where AI models may process your text. DataZoneStandard stays inside the EU or US data zone of the chosen region where one exists. GlobalStandard can use any Azure region."
+      }
+    },
+    "chatCapacity": {
       "type": "int",
-      "defaultValue": 50,
-      "minValue": 1,
+      "defaultValue": 100,
+      "minValue": 30,
       "maxValue": 1000,
       "metadata": {
-        "description": "Global Standard model capacity units to allocate from your regional quota. Inference is billed by use."
+        "description": "Speed limit of the chat model, in thousands of tokens per minute. This is a ceiling, not a charge."
       }
     },
-    "dailyTurns": {
+    "embeddingCapacity": {
       "type": "int",
-      "defaultValue": 10,
-      "minValue": 1,
-      "maxValue": 100,
+      "defaultValue": 100,
+      "minValue": 10,
+      "maxValue": 1000,
       "metadata": {
-        "description": "Public HTTPS site without sign-in: anyone can consume these shared attempts per UTC day, including rejected questions. This is not a spending cap."
+        "description": "Speed limit of the document indexing model, in thousands of tokens per minute."
+      }
+    },
+    "storageNetwork": {
+      "type": "string",
+      "defaultValue": "Private",
+      "allowedValues": [
+        "Private",
+        "Public"
+      ],
+      "metadata": {
+        "description": "Private keeps document storage on a private network and works where company policy blocks public storage. Public costs less and adds the preview relationship graphs. Both require Microsoft sign-in."
+      }
+    },
+    "appServiceSize": {
+      "type": "string",
+      "defaultValue": "B1",
+      "allowedValues": [
+        "B1",
+        "B2",
+        "B3",
+        "P0v3",
+        "P1v3"
+      ],
+      "metadata": {
+        "description": "App Service size shared by the website and the document worker."
       }
     }
   },
   "variables": {
-    "versions": {
-      "gpt-5.4-mini": "2026-03-17",
-      "gpt-6.3-astra": "2026-12-11"
-    },
-    "suffix": "[uniqueString(resourceGroup().id, 'azure-fde')]",
-    "fresh": "[empty(parameters('reuse'))]",
-    "siteName": "[if(variables('fresh'), format('fde-{0}', variables('suffix')), parameters('reuse').site)]",
-    "planName": "[if(variables('fresh'), format('asp-fde-{0}', variables('suffix')), parameters('reuse').plan)]",
-    "identityName": "[if(variables('fresh'), format('id-fde-{0}', variables('suffix')), parameters('reuse').identity)]",
-    "accountName": "[if(variables('fresh'), format('ai-fde-{0}', variables('suffix')), parameters('reuse').account)]",
-    "projectName": "[if(variables('fresh'), 'azure-fde', parameters('reuse').project)]",
-    "foundryGroup": "[if(variables('fresh'), resourceGroup().name, parameters('reuse').group)]",
-    "monitorName": "[if(variables('fresh'), format('ai-monitor-{0}', variables('suffix')), parameters('reuse').monitor)]",
-    "webMonitorName": "[if(variables('fresh'), '', parameters('reuse').webMonitor)]",
-    "vaultName": "[if(variables('fresh'), format('kv-fde-{0}', variables('suffix')), parameters('reuse').vault)]",
-    "storageName": "[format('stfde{0}', variables('suffix'))]",
+    "suffix": "[uniqueString(resourceGroup().id, 'azure-fde-enterprise')]",
     "tags": {
-      "application": "azure-fde"
+      "application": "azure-fde-enterprise"
+    },
+    "workspaceName": "[format('fde-workspace-{0}', variables('suffix'))]",
+    "workerName": "[format('fde-ingest-{0}', variables('suffix'))]",
+    "isPrivate": "[equals(parameters('storageNetwork'), 'Private')]",
+    "siteDefaults": {
+      "linuxFxVersion": "PYTHON|3.12",
+      "alwaysOn": true,
+      "http20Enabled": true,
+      "ftpsState": "Disabled",
+      "minTlsVersion": "1.2",
+      "scmMinTlsVersion": "1.2",
+      "remoteDebuggingEnabled": false
     }
   },
-  "resources": [
-    {
-      "condition": "[variables('fresh')]",
-      "type": "Microsoft.CognitiveServices/accounts",
-      "apiVersion": "2026-11-01",
-      "name": "[variables('accountName')]",
-      "kind": "AIServices",
+  "resources": {
+    "workspace::ftp": {
+      "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+      "apiVersion": "2024-11-01",
+      "name": "[format('{0}/{1}', variables('workspaceName'), 'ftp')]",
+      "properties": {
+        "allow": false
+      },
+      "dependsOn": [
+        "workspace"
+      ]
+    },
+    "workspace::scm": {
+      "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+      "apiVersion": "2024-11-01",
+      "name": "[format('{0}/{1}', variables('workspaceName'), 'scm')]",
+      "properties": {
+        "allow": false
+      },
+      "dependsOn": [
+        "workspace",
+        "workspace::ftp"
+      ]
+    },
+    "worker::ftp": {
+      "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+      "apiVersion": "2024-11-01",
+      "name": "[format('{0}/{1}', variables('workerName'), 'ftp')]",
+      "properties": {
+        "allow": false
+      },
+      "dependsOn": [
+        "worker"
+      ]
+    },
+    "worker::scm": {
+      "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+      "apiVersion": "2024-11-01",
+      "name": "[format('{0}/{1}', variables('workerName'), 'scm')]",
+      "properties": {
+        "allow": false
+      },
+      "dependsOn": [
+        "worker",
+        "worker::ftp"
+      ]
+    },
+    "vault": {
+      "type": "Microsoft.KeyVault/vaults",
+      "apiVersion": "2025-05-01",
+      "name": "[format('kv-fdek-{0}', variables('suffix'))]",
       "location": "[parameters('location')]",
       "tags": "[variables('tags')]",
+      "properties": {
+        "tenantId": "[tenant().tenantId]",
+        "sku": {
+          "family": "A",
+          "name": "standard"
+        },
+        "publicNetworkAccess": "Enabled",
+        "enableRbacAuthorization": true,
+        "enableSoftDelete": true,
+        "softDeleteRetentionInDays": 7,
+        "accessPolicies": []
+      }
+    },
+    "search": {
+      "type": "Microsoft.Search/searchServices",
+      "apiVersion": "2025-05-01",
+      "name": "[format('srch-fde-{0}', variables('suffix'))]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]",
+      "sku": {
+        "name": "basic"
+      },
+      "identity": {
+        "type": "SystemAssigned"
+      },
+      "properties": {
+        "disableLocalAuth": true,
+        "publicNetworkAccess": "enabled",
+        "semanticSearch": "free",
+        "partitionCount": 1,
+        "replicaCount": 1
+      }
+    },
+    "foundry": {
+      "type": "Microsoft.CognitiveServices/accounts",
+      "apiVersion": "2025-06-01",
+      "name": "[format('ai-fdek-{0}', variables('suffix'))]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]",
+      "kind": "AIServices",
       "sku": {
         "name": "S0"
       },
@@ -104,17 +223,16 @@
         "type": "SystemAssigned"
       },
       "properties": {
+        "customSubDomainName": "[format('ai-fdek-{0}', variables('suffix'))]",
         "allowProjectManagement": true,
-        "customSubDomainName": "[variables('accountName')]",
         "disableLocalAuth": true,
         "publicNetworkAccess": "Enabled"
       }
     },
-    {
-      "condition": "[variables('fresh')]",
+    "project": {
       "type": "Microsoft.CognitiveServices/accounts/projects",
-      "apiVersion": "2026-11-01",
-      "name": "[format('{0}/{1}', variables('accountName'), variables('projectName'))]",
+      "apiVersion": "2025-06-01",
+      "name": "[format('{0}/{1}', format('ai-fdek-{0}', variables('suffix')), 'fde-enterprise')]",
       "location": "[parameters('location')]",
       "tags": "[variables('tags')]",
       "identity": {
@@ -124,124 +242,211 @@
         "displayName": "Azure FDE"
       },
       "dependsOn": [
-        "[resourceId('Microsoft.CognitiveServices/accounts', variables('accountName'))]"
+        "foundry"
       ]
     },
-    {
-      "condition": "[variables('fresh')]",
+    "chat": {
       "type": "Microsoft.CognitiveServices/accounts/deployments",
       "apiVersion": "2025-06-01",
-      "name": "[format('{0}/{1}', variables('accountName'), parameters('model'))]",
+      "name": "[format('{0}/{1}', format('ai-fdek-{0}', variables('suffix')), 'gpt-5.4-mini')]",
       "sku": {
-        "name": "GlobalStandard",
-        "capacity": "[parameters('modelCapacity')]"
+        "name": "[parameters('modelProcessing')]",
+        "capacity": "[parameters('chatCapacity')]"
       },
       "properties": {
         "model": {
           "format": "OpenAI",
-          "name": "[parameters('model')]",
-          "version": "[variables('versions')[parameters('model')]]"
+          "name": "gpt-5.4-mini",
+          "version": "2026-03-17"
         }
       },
       "dependsOn": [
-        "[resourceId('Microsoft.CognitiveServices/accounts', variables('accountName'))]",
-        "[resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName'))]"
+        "foundry",
+        "project"
       ]
     },
-    {
-      "condition": "[variables('fresh')]",
+    "embedding": {
+      "type": "Microsoft.CognitiveServices/accounts/deployments",
+      "apiVersion": "2025-06-01",
+      "name": "[format('{0}/{1}', format('ai-fdek-{0}', variables('suffix')), 'text-embedding-3-large')]",
+      "sku": {
+        "name": "[parameters('modelProcessing')]",
+        "capacity": "[parameters('embeddingCapacity')]"
+      },
+      "properties": {
+        "model": {
+          "format": "OpenAI",
+          "name": "text-embedding-3-large",
+          "version": "1"
+        }
+      },
+      "dependsOn": [
+        "chat",
+        "foundry"
+      ]
+    },
+    "logs": {
       "type": "Microsoft.OperationalInsights/workspaces",
-      "apiVersion": "2023-09-01",
-      "name": "[format('logs-fde-{0}', variables('suffix'))]",
+      "apiVersion": "2025-02-01",
+      "name": "[format('log-fdek-{0}', variables('suffix'))]",
       "location": "[parameters('location')]",
       "tags": "[variables('tags')]",
       "properties": {
         "sku": {
           "name": "PerGB2018"
         },
-        "retentionInDays": 30,
-        "publicNetworkAccessForIngestion": "Enabled",
-        "publicNetworkAccessForQuery": "Enabled",
-        "features": {
-          "enableLogAccessUsingOnlyResourcePermissions": true
-        }
+        "retentionInDays": 30
       }
     },
-    {
-      "condition": "[variables('fresh')]",
+    "monitor": {
       "type": "Microsoft.Insights/components",
       "apiVersion": "2020-02-02",
-      "name": "[variables('monitorName')]",
+      "name": "[format('appi-fdek-{0}', variables('suffix'))]",
       "location": "[parameters('location')]",
       "tags": "[variables('tags')]",
       "kind": "web",
       "properties": {
         "Application_Type": "web",
-        "WorkspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', format('logs-fde-{0}', variables('suffix')))]",
-        "publicNetworkAccessForIngestion": "Enabled",
-        "publicNetworkAccessForQuery": "Enabled",
-        "DisableLocalAuth": true
+        "WorkspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', format('log-fdek-{0}', variables('suffix')))]"
       },
       "dependsOn": [
-        "[resourceId('Microsoft.OperationalInsights/workspaces', format('logs-fde-{0}', variables('suffix')))]"
+        "logs"
       ]
     },
-    {
-      "condition": "[variables('fresh')]",
-      "type": "Microsoft.CognitiveServices/accounts/projects/connections",
-      "apiVersion": "2026-11-15-preview",
-      "name": "[format('{0}/{1}/{2}', variables('accountName'), variables('projectName'), variables('monitorName'))]",
+    "publishProject": {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Insights/components', format('appi-fdek-{0}', variables('suffix')))]",
+      "name": "[guid(resourceId('Microsoft.Insights/components', format('appi-fdek-{0}', variables('suffix'))), resourceId('Microsoft.CognitiveServices/accounts/projects', format('ai-fdek-{0}', variables('suffix')), 'fde-enterprise'), 'publish-enterprise-project')]",
       "properties": {
-        "category": "AppInsights",
-        "authType": "ProjectManagedIdentity",
-        "target": "[resourceId('Microsoft.Insights/components', variables('monitorName'))]",
-        "isSharedToAll": false,
-        "metadata": {
-          "ApiType": "Azure",
-          "ResourceId": "[resourceId('Microsoft.Insights/components', variables('monitorName'))]"
+        "principalId": "[reference('project', '2025-06-01', 'full').identity.principalId]",
+        "principalType": "ServicePrincipal",
+        "roleDefinitionId": "[__bicep.role('3913510d-42f4-4e42-8a64-420c390055eb')]"
+      },
+      "dependsOn": [
+        "monitor",
+        "project"
+      ]
+    },
+    "invoke": {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.CognitiveServices/accounts/projects', format('ai-fdek-{0}', variables('suffix')), 'fde-enterprise')]",
+      "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts/projects', format('ai-fdek-{0}', variables('suffix')), 'fde-enterprise'), format('id-fde-read-{0}', variables('suffix')), 'invoke-enterprise-research')]",
+      "properties": {
+        "principalId": "[reference('retrieval').outputs.principalId.value]",
+        "principalType": "ServicePrincipal",
+        "roleDefinitionId": "[__bicep.role('eed3b665-ab3a-47b6-8f48-c9382fb1dad6')]"
+      },
+      "dependsOn": [
+        "project",
+        "retrieval"
+      ]
+    },
+    "installer": {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.CognitiveServices/accounts', format('ai-fdek-{0}', variables('suffix')))]",
+      "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', format('ai-fdek-{0}', variables('suffix'))), deployer().objectId, 'finish-setup')]",
+      "properties": {
+        "principalId": "[deployer().objectId]",
+        "roleDefinitionId": "[__bicep.role('53ca6127-db72-4b80-b1b0-d745d6d5456d')]"
+      },
+      "dependsOn": [
+        "foundry"
+      ],
+      "metadata": {
+        "description": "Lets the person who deploys finish setup: document reader defaults and the research agent."
+      }
+    },
+    "plan": {
+      "type": "Microsoft.Web/serverfarms",
+      "apiVersion": "2024-11-01",
+      "name": "[format('asp-fdek-{0}', variables('suffix'))]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]",
+      "kind": "linux",
+      "sku": {
+        "name": "[parameters('appServiceSize')]",
+        "capacity": 1
+      },
+      "properties": {
+        "reserved": true
+      }
+    },
+    "workspace": {
+      "type": "Microsoft.Web/sites",
+      "apiVersion": "2024-11-01",
+      "name": "[variables('workspaceName')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]",
+      "kind": "app,linux",
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {
+          "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-fde-config-{0}', variables('suffix'))))]": {},
+          "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-fde-read-{0}', variables('suffix'))))]": {}
         }
       },
-      "dependsOn": [
-        "[resourceId('Microsoft.Insights/components', variables('monitorName'))]",
-        "[resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName'))]"
-      ]
-    },
-    {
-      "condition": "[and(variables('fresh'), not(empty(parameters('publisherId'))))]",
-      "type": "Microsoft.Authorization/roleAssignments",
-      "apiVersion": "2022-04-01",
-      "scope": "[resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName'))]",
-      "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName')), parameters('publisherId'), 'publish-agent')]",
       "properties": {
-        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '53ca6127-db72-4b80-b1b0-d745d6d5456d')]",
-        "principalId": "[parameters('publisherId')]",
-        "principalType": "User"
+        "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', format('asp-fdek-{0}', variables('suffix')))]",
+        "httpsOnly": true,
+        "clientAffinityEnabled": false,
+        "virtualNetworkSubnetId": "[if(variables('isPrivate'), reference('network').outputs.appsSubnet.value, null())]",
+        "siteConfig": "[union(variables('siteDefaults'), createObject('healthCheckPath', '/healthz', 'appSettings', map(items(union(createObject('FDE_SETUP_PENDING', '1', 'FDE_ENABLE_KNOWLEDGE', '1', 'FDE_RUN_LIVE', '1', 'FDE_PILOT_LIVE', '0', 'FDE_AUTH_MODE', 'entra', 'FDE_INSTALLATION_SUFFIX', variables('suffix'), 'FDE_ENTRA_TENANT_ID', tenant().tenantId, 'FDE_MANAGED_IDENTITY', '1', 'FDE_LIBRARY_ACCOUNT', reference('library').outputs.config.value.account, 'FDE_LIBRARY_RESOURCE_ID', resourceId('Microsoft.Storage/storageAccounts', format('stfdelib{0}', variables('suffix'))), 'FDE_ORIGINALS_CONTAINER', reference('library').outputs.config.value.originals, 'FDE_ANALYSIS_CONTAINER', reference('library').outputs.config.value.analysis, 'FDE_SOURCE_CATALOG', reference('library').outputs.config.value.catalog, 'FDE_INGESTION_QUEUE', reference('library').outputs.config.value.queue, 'FDE_FILE_SCAN_MODE', 'pilot', 'FDE_ENTITY_GRAPHS', if(variables('isPrivate'), '0', '1'), 'FDE_IQ_SERVICE', format('srch-fde-{0}', variables('suffix')), 'FDE_ACCOUNT', format('ai-fdek-{0}', variables('suffix')), 'FDE_DEPLOYMENT', 'gpt-5.4-mini', 'FDE_ANALYSIS_DEPLOYMENT', 'gpt-5.4-mini', 'FDE_EMBEDDING_DEPLOYMENT', 'text-embedding-3-large', 'FDE_TRACE_PUBLIC_TURNS', '0', 'OTEL_SDK_DISABLED', 'true', 'OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT', 'false', 'SCM_DO_BUILD_DURING_DEPLOYMENT', 'true', 'ENABLE_ORYX_BUILD', 'true', 'ORYX_DISABLE_COMPRESSION', 'true'), createObject('FDE_ENTERPRISE_ROLE', 'gateway', 'FDE_INTERACTIVE_DEPLOYMENT', 'gpt-5.4-mini', 'FDE_IDENTITY_CLIENT_ID', reference('retrieval').outputs.clientId.value, 'FDE_CONFIG_CLIENT_ID', reference('configuration').outputs.clientId.value))), lambda('setting', createObject('name', lambdaVariables('setting').key, 'value', lambdaVariables('setting').value)))))]"
       },
       "dependsOn": [
-        "[resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName'))]"
+        "access",
+        "chat",
+        "configuration",
+        "embedding",
+        "foundry",
+        "graphs",
+        "insights",
+        "library",
+        "network",
+        "plan",
+        "retrieval",
+        "runtimeAccess",
+        "search"
       ]
     },
-    {
-      "condition": "[variables('fresh')]",
-      "type": "Microsoft.Authorization/roleAssignments",
-      "apiVersion": "2022-04-01",
-      "scope": "[resourceId('Microsoft.Insights/components', variables('monitorName'))]",
-      "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName')), resourceId('Microsoft.Insights/components', variables('monitorName')), 'publish-telemetry')]",
+    "worker": {
+      "type": "Microsoft.Web/sites",
+      "apiVersion": "2024-11-01",
+      "name": "[variables('workerName')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]",
+      "kind": "app,linux",
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {
+          "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-fde-ingest-{0}', variables('suffix'))))]": {}
+        }
+      },
       "properties": {
-        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '3913510d-42f4-4e42-8a64-420c390055eb')]",
-        "principalId": "[reference(resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName')), '2026-11-01', 'full').identity.principalId]",
-        "principalType": "ServicePrincipal"
+        "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', format('asp-fdek-{0}', variables('suffix')))]",
+        "httpsOnly": true,
+        "clientAffinityEnabled": false,
+        "virtualNetworkSubnetId": "[if(variables('isPrivate'), reference('network').outputs.appsSubnet.value, null())]",
+        "siteConfig": "[union(variables('siteDefaults'), createObject('appSettings', map(items(union(createObject('FDE_SETUP_PENDING', '1', 'FDE_ENABLE_KNOWLEDGE', '1', 'FDE_RUN_LIVE', '1', 'FDE_PILOT_LIVE', '0', 'FDE_AUTH_MODE', 'entra', 'FDE_INSTALLATION_SUFFIX', variables('suffix'), 'FDE_ENTRA_TENANT_ID', tenant().tenantId, 'FDE_MANAGED_IDENTITY', '1', 'FDE_LIBRARY_ACCOUNT', reference('library').outputs.config.value.account, 'FDE_LIBRARY_RESOURCE_ID', resourceId('Microsoft.Storage/storageAccounts', format('stfdelib{0}', variables('suffix'))), 'FDE_ORIGINALS_CONTAINER', reference('library').outputs.config.value.originals, 'FDE_ANALYSIS_CONTAINER', reference('library').outputs.config.value.analysis, 'FDE_SOURCE_CATALOG', reference('library').outputs.config.value.catalog, 'FDE_INGESTION_QUEUE', reference('library').outputs.config.value.queue, 'FDE_FILE_SCAN_MODE', 'pilot', 'FDE_ENTITY_GRAPHS', if(variables('isPrivate'), '0', '1'), 'FDE_IQ_SERVICE', format('srch-fde-{0}', variables('suffix')), 'FDE_ACCOUNT', format('ai-fdek-{0}', variables('suffix')), 'FDE_DEPLOYMENT', 'gpt-5.4-mini', 'FDE_ANALYSIS_DEPLOYMENT', 'gpt-5.4-mini', 'FDE_EMBEDDING_DEPLOYMENT', 'text-embedding-3-large', 'FDE_TRACE_PUBLIC_TURNS', '0', 'OTEL_SDK_DISABLED', 'true', 'OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT', 'false', 'SCM_DO_BUILD_DURING_DEPLOYMENT', 'true', 'ENABLE_ORYX_BUILD', 'true', 'ORYX_DISABLE_COMPRESSION', 'true'), createObject('FDE_ENTERPRISE_ROLE', 'worker', 'FDE_IDENTITY_CLIENT_ID', reference('ingestion').outputs.clientId.value, 'FDE_WORKSPACE_HOST', reference('workspace').defaultHostName))), lambda('setting', createObject('name', lambdaVariables('setting').key, 'value', lambdaVariables('setting').value)))))]"
       },
       "dependsOn": [
-        "[resourceId('Microsoft.Insights/components', variables('monitorName'))]",
-        "[resourceId('Microsoft.CognitiveServices/accounts/projects', variables('accountName'), variables('projectName'))]"
+        "chat",
+        "embedding",
+        "foundry",
+        "ingestion",
+        "library",
+        "network",
+        "plan",
+        "search",
+        "workspace"
       ]
     },
-    {
-      "condition": "[variables('fresh')]",
+    "configuration": {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
-      "name": "[format('identity-{0}', variables('suffix'))]",
+      "name": "[format('fde-config-{0}', variables('suffix'))]",
       "properties": {
         "expressionEvaluationOptions": {
           "scope": "inner"
@@ -249,7 +454,7 @@
         "mode": "Incremental",
         "parameters": {
           "managedIdentityName": {
-            "value": "[variables('identityName')]"
+            "value": "[format('id-fde-config-{0}', variables('suffix'))]"
           },
           "location": {
             "value": "[parameters('location')]"
@@ -305,19 +510,18 @@
         }
       }
     },
-    {
-      "condition": "[variables('fresh')]",
+    "ingestion": {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
-      "name": "[format('plan-{0}', variables('suffix'))]",
+      "name": "[format('fde-ingest-{0}', variables('suffix'))]",
       "properties": {
         "expressionEvaluationOptions": {
           "scope": "inner"
         },
         "mode": "Incremental",
         "parameters": {
-          "appServicePlanName": {
-            "value": "[variables('planName')]"
+          "managedIdentityName": {
+            "value": "[format('id-fde-ingest-{0}', variables('suffix'))]"
           },
           "location": {
             "value": "[parameters('location')]"
@@ -333,11 +537,11 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "4540886787620619221"
+              "templateHash": "6480291443898841678"
             }
           },
           "parameters": {
-            "appServicePlanName": {
+            "managedIdentityName": {
               "type": "string"
             },
             "location": {
@@ -349,61 +553,48 @@
           },
           "resources": [
             {
-              "type": "Microsoft.Web/serverfarms",
-              "apiVersion": "2026-08-01",
-              "name": "[parameters('appServicePlanName')]",
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+              "apiVersion": "2024-11-30",
+              "name": "[parameters('managedIdentityName')]",
               "location": "[parameters('location')]",
-              "tags": "[parameters('tags')]",
-              "kind": "linux",
-              "sku": {
-                "name": "B1",
-                "tier": "Basic",
-                "capacity": 1
-              },
-              "properties": {
-                "reserved": true
-              }
+              "tags": "[parameters('tags')]"
             }
           ],
           "outputs": {
-            "appServicePlanId": {
+            "identityId": {
               "type": "string",
-              "value": "[resourceId('Microsoft.Web/serverfarms', parameters('appServicePlanName'))]"
+              "value": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('managedIdentityName'))]"
+            },
+            "clientId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('managedIdentityName')), '2024-11-30').clientId]"
+            },
+            "principalId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('managedIdentityName')), '2024-11-30').principalId]"
             }
           }
         }
       }
     },
-    {
+    "retrieval": {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
-      "name": "[format('fde-runtime-{0}', variables('suffix'))]",
+      "name": "[format('fde-read-{0}', variables('suffix'))]",
       "properties": {
         "expressionEvaluationOptions": {
           "scope": "inner"
         },
         "mode": "Incremental",
         "parameters": {
+          "managedIdentityName": {
+            "value": "[format('id-fde-read-{0}', variables('suffix'))]"
+          },
           "location": {
             "value": "[parameters('location')]"
           },
-          "storageTags": "[if(parameters('preserveRuntimeTags'), createObject('value', union(variables('tags'), coalesce(reference(resourceId('Microsoft.Storage/storageAccounts', variables('storageName')), '2025-06-01', 'full').tags, createObject()))), createObject('value', variables('tags')))]",
-          "vaultTags": "[if(parameters('preserveRuntimeTags'), createObject('value', union(variables('tags'), coalesce(reference(resourceId('Microsoft.KeyVault/vaults', variables('vaultName')), '2025-05-01', 'full').tags, createObject()))), createObject('value', variables('tags')))]",
-          "webPrincipalId": "[if(variables('fresh'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', format('identity-{0}', variables('suffix'))), '2025-04-01').outputs.principalId.value), createObject('value', reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('identityName')), '2024-11-30').principalId))]",
-          "monitorGroup": {
-            "value": "[variables('foundryGroup')]"
-          },
-          "monitorName": {
-            "value": "[variables('monitorName')]"
-          },
-          "webMonitorName": {
-            "value": "[variables('webMonitorName')]"
-          },
-          "vaultName": {
-            "value": "[variables('vaultName')]"
-          },
-          "storageName": {
-            "value": "[variables('storageName')]"
+          "tags": {
+            "value": "[variables('tags')]"
           }
         },
         "template": {
@@ -413,247 +604,979 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "7838814489597883060"
+              "templateHash": "6480291443898841678"
             }
           },
           "parameters": {
+            "managedIdentityName": {
+              "type": "string"
+            },
             "location": {
               "type": "string"
             },
-            "storageTags": {
+            "tags": {
               "type": "object"
-            },
-            "vaultTags": {
-              "type": "object"
-            },
-            "vaultName": {
-              "type": "string"
-            },
-            "storageName": {
-              "type": "string"
-            },
-            "webPrincipalId": {
-              "type": "string"
-            },
-            "monitorGroup": {
-              "type": "string"
-            },
-            "monitorName": {
-              "type": "string"
-            },
-            "webMonitorName": {
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+              "apiVersion": "2024-11-30",
+              "name": "[parameters('managedIdentityName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]"
+            }
+          ],
+          "outputs": {
+            "identityId": {
               "type": "string",
-              "defaultValue": ""
+              "value": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('managedIdentityName'))]"
+            },
+            "clientId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('managedIdentityName')), '2024-11-30').clientId]"
+            },
+            "principalId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('managedIdentityName')), '2024-11-30').principalId]"
+            }
+          }
+        }
+      }
+    },
+    "library": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('fde-library-{0}', variables('suffix'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "name": {
+            "value": "[format('stfdelib{0}', variables('suffix'))]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "tags": {
+            "value": "[variables('tags')]"
+          },
+          "configurationPrincipal": {
+            "value": "[reference('configuration').outputs.principalId.value]"
+          },
+          "ingestionPrincipal": {
+            "value": "[reference('ingestion').outputs.principalId.value]"
+          },
+          "retrievalPrincipal": {
+            "value": "[reference('retrieval').outputs.principalId.value]"
+          },
+          "publicNetworkAccess": "[if(variables('isPrivate'), createObject('value', 'Disabled'), createObject('value', 'Enabled'))]"
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "7951874412281842503"
+            }
+          },
+          "parameters": {
+            "name": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "object"
+            },
+            "configurationPrincipal": {
+              "type": "string"
+            },
+            "ingestionPrincipal": {
+              "type": "string"
+            },
+            "retrievalPrincipal": {
+              "type": "string"
+            },
+            "publicNetworkAccess": {
+              "type": "string",
+              "defaultValue": "Enabled",
+              "allowedValues": [
+                "Enabled",
+                "Disabled"
+              ]
             }
           },
           "variables": {
-            "webSecrets": "[if(empty(parameters('webMonitorName')), createArray(), createArray('web-monitor', 'web-instrumentation'))]"
+            "blobWriter": "ba92f5b4-2d11-453d-a403-e96b0029c9fe",
+            "blobReader": "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1",
+            "tableWriter": "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3",
+            "tableReader": "76199698-9eea-4c19-bc75-cec21354c6b6",
+            "messageSender": "c6a89b2d-59bc-44d0-9896-0f6e12d7b80a",
+            "messageProcessor": "8a0f0c08-91a1-4084-bc3d-661d67233fed",
+            "originalAccess": [
+              {
+                "principal": "[parameters('configurationPrincipal')]",
+                "role": "[variables('blobWriter')]"
+              },
+              {
+                "principal": "[parameters('ingestionPrincipal')]",
+                "role": "[variables('blobReader')]"
+              }
+            ],
+            "catalogAccess": [
+              {
+                "principal": "[parameters('configurationPrincipal')]",
+                "role": "[variables('tableWriter')]"
+              },
+              {
+                "principal": "[parameters('ingestionPrincipal')]",
+                "role": "[variables('tableReader')]"
+              },
+              {
+                "principal": "[parameters('retrievalPrincipal')]",
+                "role": "[variables('tableReader')]"
+              }
+            ],
+            "queueAccess": [
+              {
+                "principal": "[parameters('configurationPrincipal')]",
+                "role": "[variables('messageSender')]"
+              },
+              {
+                "principal": "[parameters('ingestionPrincipal')]",
+                "role": "[variables('messageProcessor')]"
+              }
+            ]
           },
           "resources": [
             {
               "type": "Microsoft.Storage/storageAccounts",
               "apiVersion": "2025-06-01",
-              "name": "[parameters('storageName')]",
+              "name": "[parameters('name')]",
               "location": "[parameters('location')]",
-              "tags": "[parameters('storageTags')]",
+              "tags": "[parameters('tags')]",
               "sku": {
                 "name": "Standard_LRS"
               },
               "kind": "StorageV2",
               "properties": {
-                "publicNetworkAccess": "Enabled",
-                "networkAcls": {
-                  "defaultAction": "Allow",
-                  "bypass": "None"
-                },
+                "publicNetworkAccess": "[parameters('publicNetworkAccess')]",
+                "supportsHttpsTrafficOnly": true,
+                "minimumTlsVersion": "TLS1_2",
                 "allowBlobPublicAccess": false,
                 "allowSharedKeyAccess": false,
-                "allowCrossTenantReplication": false,
                 "defaultToOAuthAuthentication": true,
-                "minimumTlsVersion": "TLS1_2",
-                "supportsHttpsTrafficOnly": true,
-                "accessTier": "Hot"
+                "allowCrossTenantReplication": false
               }
             },
             {
               "type": "Microsoft.Storage/storageAccounts/blobServices",
               "apiVersion": "2025-06-01",
-              "name": "[format('{0}/{1}', parameters('storageName'), 'default')]",
+              "name": "[format('{0}/{1}', parameters('name'), 'default')]",
               "properties": {
                 "deleteRetentionPolicy": {
-                  "enabled": false
+                  "enabled": true,
+                  "days": 7
                 },
                 "containerDeleteRetentionPolicy": {
-                  "enabled": false
+                  "enabled": true,
+                  "days": 7
                 },
                 "isVersioningEnabled": false
               },
               "dependsOn": [
-                "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageName'))]"
+                "[resourceId('Microsoft.Storage/storageAccounts', parameters('name'))]"
               ]
             },
             {
               "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
               "apiVersion": "2025-06-01",
-              "name": "[format('{0}/{1}/{2}', parameters('storageName'), 'default', 'jobs')]",
+              "name": "[format('{0}/{1}/{2}', parameters('name'), 'default', 'originals')]",
               "properties": {
                 "publicAccess": "None"
               },
               "dependsOn": [
-                "[resourceId('Microsoft.Storage/storageAccounts/blobServices', parameters('storageName'), 'default')]"
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices', parameters('name'), 'default')]"
               ]
             },
             {
-              "type": "Microsoft.Storage/storageAccounts/managementPolicies",
+              "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
               "apiVersion": "2025-06-01",
-              "name": "[format('{0}/{1}', parameters('storageName'), 'default')]",
+              "name": "[format('{0}/{1}/{2}', parameters('name'), 'default', 'analysis')]",
               "properties": {
-                "policy": {
-                  "rules": [
-                    {
-                      "enabled": true,
-                      "name": "remove-abandoned-jobs",
-                      "type": "Lifecycle",
-                      "definition": {
-                        "filters": {
-                          "blobTypes": [
-                            "blockBlob"
-                          ],
-                          "prefixMatch": [
-                            "jobs/"
-                          ]
-                        },
-                        "actions": {
-                          "baseBlob": {
-                            "delete": {
-                              "daysAfterModificationGreaterThan": 1
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                }
+                "publicAccess": "None"
               },
               "dependsOn": [
-                "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageName'))]"
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices', parameters('name'), 'default')]"
+              ]
+            },
+            {
+              "type": "Microsoft.Storage/storageAccounts/tableServices",
+              "apiVersion": "2025-06-01",
+              "name": "[format('{0}/{1}', parameters('name'), 'default')]",
+              "properties": {},
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts', parameters('name'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Storage/storageAccounts/tableServices/tables",
+              "apiVersion": "2025-06-01",
+              "name": "[format('{0}/{1}/{2}', parameters('name'), 'default', 'FdeSources')]",
+              "properties": {},
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/tableServices', parameters('name'), 'default')]"
+              ]
+            },
+            {
+              "type": "Microsoft.Storage/storageAccounts/queueServices",
+              "apiVersion": "2025-06-01",
+              "name": "[format('{0}/{1}', parameters('name'), 'default')]",
+              "properties": {},
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts', parameters('name'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Storage/storageAccounts/queueServices/queues",
+              "apiVersion": "2025-06-01",
+              "name": "[format('{0}/{1}/{2}', parameters('name'), 'default', 'ingestion')]",
+              "properties": {},
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/queueServices', parameters('name'), 'default')]"
+              ]
+            },
+            {
+              "copy": {
+                "name": "originalGrants",
+                "count": "[length(variables('originalAccess'))]"
+              },
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('name'), 'default', 'originals')]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('name'), 'default', 'originals'), variables('originalAccess')[copyIndex()].principal, variables('originalAccess')[copyIndex()].role)]",
+              "properties": {
+                "principalId": "[variables('originalAccess')[copyIndex()].principal]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('originalAccess')[copyIndex()].role)]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('name'), 'default', 'originals')]"
               ]
             },
             {
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
-              "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageName'), 'default', 'jobs')]",
-              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageName'), 'default', 'jobs'), parameters('webPrincipalId'), 'write-jobs')]",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('name'), 'default', 'analysis')]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('name'), 'default', 'analysis'), parameters('ingestionPrincipal'), variables('blobWriter'))]",
               "properties": {
-                "principalId": "[parameters('webPrincipalId')]",
+                "principalId": "[parameters('ingestionPrincipal')]",
                 "principalType": "ServicePrincipal",
-                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe')]"
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('blobWriter'))]"
               },
               "dependsOn": [
-                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageName'), 'default', 'jobs')]"
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('name'), 'default', 'analysis')]"
               ]
             },
             {
-              "type": "Microsoft.KeyVault/vaults",
-              "apiVersion": "2025-05-01",
-              "name": "[parameters('vaultName')]",
-              "location": "[parameters('location')]",
-              "tags": "[parameters('vaultTags')]",
+              "copy": {
+                "name": "catalogGrants",
+                "count": "[length(variables('catalogAccess'))]"
+              },
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('name'), 'default', 'FdeSources')]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('name'), 'default', 'FdeSources'), variables('catalogAccess')[copyIndex()].principal, variables('catalogAccess')[copyIndex()].role)]",
               "properties": {
-                "tenantId": "[subscription().tenantId]",
-                "sku": {
-                  "family": "A",
-                  "name": "standard"
+                "principalId": "[variables('catalogAccess')[copyIndex()].principal]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('catalogAccess')[copyIndex()].role)]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', parameters('name'), 'default', 'FdeSources')]"
+              ]
+            },
+            {
+              "copy": {
+                "name": "queueGrants",
+                "count": "[length(variables('queueAccess'))]"
+              },
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/queueServices/queues', parameters('name'), 'default', 'ingestion')]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/queueServices/queues', parameters('name'), 'default', 'ingestion'), variables('queueAccess')[copyIndex()].principal, variables('queueAccess')[copyIndex()].role)]",
+              "properties": {
+                "principalId": "[variables('queueAccess')[copyIndex()].principal]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('queueAccess')[copyIndex()].role)]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/queueServices/queues', parameters('name'), 'default', 'ingestion')]"
+              ]
+            }
+          ],
+          "outputs": {
+            "config": {
+              "type": "object",
+              "value": {
+                "account": "[parameters('name')]",
+                "originals": "originals",
+                "analysis": "analysis",
+                "catalog": "FdeSources",
+                "queue": "ingestion"
+              }
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "configuration",
+        "ingestion",
+        "retrieval"
+      ]
+    },
+    "network": {
+      "condition": "[variables('isPrivate')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('fde-network-{0}', variables('suffix'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "suffix": {
+            "value": "[variables('suffix')]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "tags": {
+            "value": "[variables('tags')]"
+          },
+          "storageName": {
+            "value": "[reference('library').outputs.config.value.account]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "3966382336090638257"
+            }
+          },
+          "parameters": {
+            "suffix": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "object"
+            },
+            "storageName": {
+              "type": "string",
+              "metadata": {
+                "description": "Existing document storage account reached only through this network."
+              }
+            }
+          },
+          "variables": {
+            "services": [
+              "blob",
+              "table",
+              "queue"
+            ]
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/virtualNetworks",
+              "apiVersion": "2024-07-01",
+              "name": "[format('vnet-fdek-{0}', parameters('suffix'))]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "addressSpace": {
+                  "addressPrefixes": [
+                    "10.60.0.0/24"
+                  ]
                 },
-                "publicNetworkAccess": "Enabled",
-                "networkAcls": {
-                  "defaultAction": "Allow",
-                  "bypass": "None"
-                },
-                "enableRbacAuthorization": true,
-                "enableSoftDelete": true,
-                "enablePurgeProtection": true,
-                "softDeleteRetentionInDays": 7,
-                "accessPolicies": []
+                "subnets": [
+                  {
+                    "name": "apps",
+                    "properties": {
+                      "addressPrefix": "10.60.0.0/26",
+                      "delegations": [
+                        {
+                          "name": "apps",
+                          "properties": {
+                            "serviceName": "Microsoft.Web/serverFarms"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "name": "storage",
+                    "properties": {
+                      "addressPrefix": "10.60.0.64/27",
+                      "defaultOutboundAccess": false
+                    }
+                  }
+                ]
               }
             },
             {
-              "type": "Microsoft.KeyVault/vaults/secrets",
-              "apiVersion": "2025-05-01",
-              "name": "[format('{0}/{1}', parameters('vaultName'), 'agent-monitor')]",
+              "copy": {
+                "name": "zones",
+                "count": "[length(variables('services'))]"
+              },
+              "type": "Microsoft.Network/privateDnsZones",
+              "apiVersion": "2024-06-01",
+              "name": "[format('privatelink.{0}.{1}', variables('services')[copyIndex()], environment().suffixes.storage)]",
+              "location": "global",
+              "tags": "[parameters('tags')]"
+            },
+            {
+              "copy": {
+                "name": "links",
+                "count": "[length(variables('services'))]"
+              },
+              "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+              "apiVersion": "2024-06-01",
+              "name": "[format('{0}/{1}', format('privatelink.{0}.{1}', variables('services')[copyIndex()], environment().suffixes.storage), 'fde')]",
+              "location": "global",
+              "tags": "[parameters('tags')]",
               "properties": {
-                "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('monitorGroup')), 'Microsoft.Insights/components', parameters('monitorName')), '2020-02-02').ConnectionString]"
+                "registrationEnabled": false,
+                "virtualNetwork": {
+                  "id": "[resourceId('Microsoft.Network/virtualNetworks', format('vnet-fdek-{0}', parameters('suffix')))]"
+                }
               },
               "dependsOn": [
-                "[resourceId('Microsoft.KeyVault/vaults', parameters('vaultName'))]"
+                "[resourceId('Microsoft.Network/virtualNetworks', format('vnet-fdek-{0}', parameters('suffix')))]",
+                "[resourceId('Microsoft.Network/privateDnsZones', format('privatelink.{0}.{1}', variables('services')[copyIndex()], environment().suffixes.storage))]"
               ]
             },
             {
               "copy": {
-                "name": "siteSecrets",
-                "count": "[length(variables('webSecrets'))]"
+                "name": "endpoints",
+                "count": "[length(variables('services'))]"
               },
-              "type": "Microsoft.KeyVault/vaults/secrets",
-              "apiVersion": "2025-05-01",
-              "name": "[format('{0}/{1}', parameters('vaultName'), variables('webSecrets')[copyIndex()])]",
+              "type": "Microsoft.Network/privateEndpoints",
+              "apiVersion": "2024-07-01",
+              "name": "[format('pe-fdek-{0}-{1}', variables('services')[copyIndex()], parameters('suffix'))]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
               "properties": {
-                "value": "[if(equals(variables('webSecrets')[copyIndex()], 'web-monitor'), reference(resourceId('Microsoft.Insights/components', parameters('webMonitorName')), '2020-02-02').ConnectionString, reference(resourceId('Microsoft.Insights/components', parameters('webMonitorName')), '2020-02-02').InstrumentationKey)]"
+                "subnet": {
+                  "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', format('vnet-fdek-{0}', parameters('suffix')), 'storage')]"
+                },
+                "privateLinkServiceConnections": [
+                  {
+                    "name": "[variables('services')[copyIndex()]]",
+                    "properties": {
+                      "privateLinkServiceId": "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageName'))]",
+                      "groupIds": [
+                        "[variables('services')[copyIndex()]]"
+                      ]
+                    }
+                  }
+                ]
               },
               "dependsOn": [
-                "[resourceId('Microsoft.KeyVault/vaults', parameters('vaultName'))]"
+                "[resourceId('Microsoft.Network/virtualNetworks', format('vnet-fdek-{0}', parameters('suffix')))]"
               ]
             },
             {
               "copy": {
-                "name": "webReads",
-                "count": "[length(variables('webSecrets'))]"
+                "name": "records",
+                "count": "[length(variables('services'))]"
+              },
+              "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+              "apiVersion": "2024-07-01",
+              "name": "[format('{0}/{1}', format('pe-fdek-{0}-{1}', variables('services')[copyIndex()], parameters('suffix')), 'default')]",
+              "properties": {
+                "privateDnsZoneConfigs": [
+                  {
+                    "name": "[variables('services')[copyIndex()]]",
+                    "properties": {
+                      "privateDnsZoneId": "[resourceId('Microsoft.Network/privateDnsZones', format('privatelink.{0}.{1}', variables('services')[copyIndex()], environment().suffixes.storage))]"
+                    }
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/privateEndpoints', format('pe-fdek-{0}-{1}', variables('services')[copyIndex()], parameters('suffix')))]",
+                "links",
+                "[resourceId('Microsoft.Network/privateDnsZones', format('privatelink.{0}.{1}', variables('services')[copyIndex()], environment().suffixes.storage))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "appsSubnet": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/virtualNetworks/subnets', format('vnet-fdek-{0}', parameters('suffix')), 'apps')]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "library"
+      ]
+    },
+    "access": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('fde-access-{0}', variables('suffix'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "searchName": {
+            "value": "[format('srch-fde-{0}', variables('suffix'))]"
+          },
+          "foundryName": {
+            "value": "[format('ai-fdek-{0}', variables('suffix'))]"
+          },
+          "searchPrincipal": {
+            "value": "[reference('search', '2025-05-01', 'full').identity.principalId]"
+          },
+          "configurationPrincipal": {
+            "value": "[reference('configuration').outputs.principalId.value]"
+          },
+          "ingestionPrincipal": {
+            "value": "[reference('ingestion').outputs.principalId.value]"
+          },
+          "retrievalPrincipal": {
+            "value": "[reference('retrieval').outputs.principalId.value]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "17624993864860150840"
+            }
+          },
+          "parameters": {
+            "searchName": {
+              "type": "string"
+            },
+            "foundryName": {
+              "type": "string"
+            },
+            "searchPrincipal": {
+              "type": "string"
+            },
+            "configurationPrincipal": {
+              "type": "string"
+            },
+            "ingestionPrincipal": {
+              "type": "string"
+            },
+            "retrievalPrincipal": {
+              "type": "string"
+            }
+          },
+          "variables": {
+            "searchServiceContributor": "7ca78c08-252a-4471-8644-bb5ff32d4ba0",
+            "searchIndexDataContributor": "8ebe5a00-799e-43f5-93ac-243d3dce84a7",
+            "searchIndexDataReader": "1407120a-92aa-4202-b7e9-c0e197c71c8f",
+            "openAIUser": "5e0bd9bd-7b93-4f28-af87-19fc36ad61bd",
+            "contentUnderstandingReader": "379c52cb-64de-498c-8b5b-c6170d6c49d4",
+            "searchAccess": [
+              {
+                "principal": "[parameters('configurationPrincipal')]",
+                "role": "[variables('searchServiceContributor')]"
+              },
+              {
+                "principal": "[parameters('ingestionPrincipal')]",
+                "role": "[variables('searchIndexDataContributor')]"
+              },
+              {
+                "principal": "[parameters('retrievalPrincipal')]",
+                "role": "[variables('searchIndexDataReader')]"
+              }
+            ],
+            "modelAccess": [
+              {
+                "principal": "[parameters('searchPrincipal')]",
+                "role": "[variables('openAIUser')]"
+              },
+              {
+                "principal": "[parameters('ingestionPrincipal')]",
+                "role": "[variables('openAIUser')]"
+              },
+              {
+                "principal": "[parameters('ingestionPrincipal')]",
+                "role": "[variables('contentUnderstandingReader')]"
+              }
+            ]
+          },
+          "resources": [
+            {
+              "copy": {
+                "name": "searchGrants",
+                "count": "[length(variables('searchAccess'))]"
               },
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
-              "scope": "[resourceId('Microsoft.KeyVault/vaults/secrets', parameters('vaultName'), variables('webSecrets')[copyIndex()])]",
-              "name": "[guid(resourceId('Microsoft.KeyVault/vaults', parameters('vaultName')), variables('webSecrets')[copyIndex()], parameters('webPrincipalId'))]",
+              "scope": "[resourceId('Microsoft.Search/searchServices', parameters('searchName'))]",
+              "name": "[guid(resourceId('Microsoft.Search/searchServices', parameters('searchName')), variables('searchAccess')[copyIndex()].principal, variables('searchAccess')[copyIndex()].role)]",
               "properties": {
-                "principalId": "[parameters('webPrincipalId')]",
+                "principalId": "[variables('searchAccess')[copyIndex()].principal]",
                 "principalType": "ServicePrincipal",
-                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')]"
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('searchAccess')[copyIndex()].role)]"
+              }
+            },
+            {
+              "copy": {
+                "name": "modelGrants",
+                "count": "[length(variables('modelAccess'))]"
               },
-              "dependsOn": [
-                "[resourceId('Microsoft.KeyVault/vaults/secrets', parameters('vaultName'), variables('webSecrets')[copyIndex()])]",
-                "[resourceId('Microsoft.KeyVault/vaults', parameters('vaultName'))]"
-              ]
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.CognitiveServices/accounts', parameters('foundryName'))]",
+              "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', parameters('foundryName')), variables('modelAccess')[copyIndex()].principal, variables('modelAccess')[copyIndex()].role)]",
+              "properties": {
+                "principalId": "[variables('modelAccess')[copyIndex()].principal]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('modelAccess')[copyIndex()].role)]"
+              }
             }
           ]
         }
       },
       "dependsOn": [
-        "[resourceId('Microsoft.Resources/deployments', format('identity-{0}', variables('suffix')))]",
-        "[resourceId('Microsoft.Insights/components', variables('monitorName'))]"
+        "configuration",
+        "embedding",
+        "foundry",
+        "ingestion",
+        "retrieval",
+        "search"
+      ]
+    },
+    "runtimeAccess": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('fde-runtime-access-{0}', variables('suffix'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "suffix": {
+            "value": "[variables('suffix')]"
+          },
+          "reader": {
+            "value": "[reference('retrieval').outputs.principalId.value]"
+          },
+          "worker": {
+            "value": "[reference('ingestion').outputs.principalId.value]"
+          },
+          "delivery": {
+            "value": ""
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "17337921356656451003"
+            }
+          },
+          "parameters": {
+            "suffix": {
+              "type": "string",
+              "metadata": {
+                "description": "Suffix of the K02 installation in this resource group."
+              }
+            },
+            "reader": {
+              "type": "string",
+              "metadata": {
+                "description": "K02 retrieval managed identity principal ID."
+              }
+            },
+            "worker": {
+              "type": "string",
+              "metadata": {
+                "description": "K02 ingestion managed identity principal ID."
+              }
+            },
+            "delivery": {
+              "type": "string",
+              "metadata": {
+                "description": "Principal ID of the dedicated Event Grid topic, or empty for the synthetic pilot."
+              }
+            }
+          },
+          "variables": {
+            "principals": [
+              "[parameters('reader')]",
+              "[parameters('worker')]",
+              "[parameters('delivery')]"
+            ],
+            "installation": "[if(and(equals(parameters('suffix'), uniqueString(resourceGroup().id, 'azure-fde-enterprise')), equals(length(union(variables('principals'), createArray())), 3)), parameters('suffix'), fail('Expected three distinct service principals for the K02 installation.'))]",
+            "blobReader": "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1",
+            "openAIUser": "5e0bd9bd-7b93-4f28-af87-19fc36ad61bd",
+            "tableWriter": "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3",
+            "messageProcessor": "8a0f0c08-91a1-4084-bc3d-661d67233fed",
+            "messageSender": "c6a89b2d-59bc-44d0-9896-0f6e12d7b80a",
+            "access": [
+              {
+                "principal": "[parameters('worker')]",
+                "role": "[variables('messageProcessor')]"
+              },
+              {
+                "principal": "[parameters('delivery')]",
+                "role": "[variables('messageSender')]"
+              }
+            ]
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', split(format('{0}/default/analysis', format('stfdelib{0}', variables('installation'))), '/')[0], split(format('{0}/default/analysis', format('stfdelib{0}', variables('installation'))), '/')[1], split(format('{0}/default/analysis', format('stfdelib{0}', variables('installation'))), '/')[2])]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', split(format('{0}/default/analysis', format('stfdelib{0}', variables('installation'))), '/')[0], split(format('{0}/default/analysis', format('stfdelib{0}', variables('installation'))), '/')[1], split(format('{0}/default/analysis', format('stfdelib{0}', variables('installation'))), '/')[2]), parameters('reader'), variables('blobReader'))]",
+              "properties": {
+                "principalType": "[if(and(and(equals(parameters('reader'), reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-fde-read-{0}', variables('installation'))), '2024-11-30').principalId), equals(parameters('worker'), reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-fde-ingest-{0}', variables('installation'))), '2024-11-30').principalId)), if(empty(parameters('delivery')), true(), equals(parameters('delivery'), reference(resourceId('Microsoft.EventGrid/topics', format('fde-scans-{0}', variables('installation'))), '2025-02-15', 'full').identity.principalId))), 'ServicePrincipal', fail('Workspace identities changed. Refresh the Azure metadata and preview again.'))]",
+                "principalId": "[parameters('reader')]",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('blobReader'))]"
+              }
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.CognitiveServices/accounts', format('ai-fdek-{0}', variables('installation')))]",
+              "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', format('ai-fdek-{0}', variables('installation'))), parameters('reader'), variables('openAIUser'))]",
+              "properties": {
+                "principalType": "[if(and(and(equals(parameters('reader'), reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-fde-read-{0}', variables('installation'))), '2024-11-30').principalId), equals(parameters('worker'), reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-fde-ingest-{0}', variables('installation'))), '2024-11-30').principalId)), if(empty(parameters('delivery')), true(), equals(parameters('delivery'), reference(resourceId('Microsoft.EventGrid/topics', format('fde-scans-{0}', variables('installation'))), '2025-02-15', 'full').identity.principalId))), 'ServicePrincipal', fail('Workspace identities changed. Refresh the Azure metadata and preview again.'))]",
+                "principalId": "[parameters('reader')]",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('openAIUser'))]"
+              }
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', split(format('{0}/default/FdeSources', format('stfdelib{0}', variables('installation'))), '/')[0], split(format('{0}/default/FdeSources', format('stfdelib{0}', variables('installation'))), '/')[1], split(format('{0}/default/FdeSources', format('stfdelib{0}', variables('installation'))), '/')[2])]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/tableServices/tables', split(format('{0}/default/FdeSources', format('stfdelib{0}', variables('installation'))), '/')[0], split(format('{0}/default/FdeSources', format('stfdelib{0}', variables('installation'))), '/')[1], split(format('{0}/default/FdeSources', format('stfdelib{0}', variables('installation'))), '/')[2]), parameters('worker'), variables('tableWriter'))]",
+              "properties": {
+                "principalType": "[if(and(and(equals(parameters('reader'), reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-fde-read-{0}', variables('installation'))), '2024-11-30').principalId), equals(parameters('worker'), reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-fde-ingest-{0}', variables('installation'))), '2024-11-30').principalId)), if(empty(parameters('delivery')), true(), equals(parameters('delivery'), reference(resourceId('Microsoft.EventGrid/topics', format('fde-scans-{0}', variables('installation'))), '2025-02-15', 'full').identity.principalId))), 'ServicePrincipal', fail('Workspace identities changed. Refresh the Azure metadata and preview again.'))]",
+                "principalId": "[parameters('worker')]",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('tableWriter'))]"
+              }
+            },
+            {
+              "copy": {
+                "name": "receiptGrants",
+                "count": "[length(variables('access'))]"
+              },
+              "condition": "[not(empty(parameters('delivery')))]",
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/queueServices/queues', split(format('{0}/default/scan-results', format('stfdelib{0}', variables('installation'))), '/')[0], split(format('{0}/default/scan-results', format('stfdelib{0}', variables('installation'))), '/')[1], split(format('{0}/default/scan-results', format('stfdelib{0}', variables('installation'))), '/')[2])]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/queueServices/queues', split(format('{0}/default/scan-results', format('stfdelib{0}', variables('installation'))), '/')[0], split(format('{0}/default/scan-results', format('stfdelib{0}', variables('installation'))), '/')[1], split(format('{0}/default/scan-results', format('stfdelib{0}', variables('installation'))), '/')[2]), variables('access')[copyIndex()].principal, variables('access')[copyIndex()].role)]",
+              "properties": {
+                "principalType": "[if(and(and(equals(parameters('reader'), reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-fde-read-{0}', variables('installation'))), '2024-11-30').principalId), equals(parameters('worker'), reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-fde-ingest-{0}', variables('installation'))), '2024-11-30').principalId)), if(empty(parameters('delivery')), true(), equals(parameters('delivery'), reference(resourceId('Microsoft.EventGrid/topics', format('fde-scans-{0}', variables('installation'))), '2025-02-15', 'full').identity.principalId))), 'ServicePrincipal', fail('Workspace identities changed. Refresh the Azure metadata and preview again.'))]",
+                "principalId": "[variables('access')[copyIndex()].principal]",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('access')[copyIndex()].role)]"
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "embedding",
+        "ingestion",
+        "library",
+        "retrieval"
+      ]
+    },
+    "graphs": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('fde-graphs-{0}', variables('suffix'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "suffix": {
+            "value": "[variables('suffix')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "14051360312019393777"
+            }
+          },
+          "parameters": {
+            "suffix": {
+              "type": "string",
+              "defaultValue": "[uniqueString(resourceGroup().id, 'azure-fde-enterprise')]",
+              "metadata": {
+                "description": "Suffix of the enterprise installation in this resource group."
+              }
+            }
+          },
+          "variables": {
+            "blobWriter": "ba92f5b4-2d11-453d-a403-e96b0029c9fe",
+            "blobReader": "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+              "apiVersion": "2025-06-01",
+              "name": "[format('{0}/{1}/{2}', format('stfdelib{0}', parameters('suffix')), 'default', 'graphs')]",
+              "properties": {
+                "publicAccess": "None"
+              }
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', format('stfdelib{0}', parameters('suffix')), 'default', 'graphs')]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', format('stfdelib{0}', parameters('suffix')), 'default', 'graphs'), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-fde-ingest-{0}', parameters('suffix'))), variables('blobWriter'))]",
+              "properties": {
+                "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('id-fde-ingest-{0}', parameters('suffix'))), '2024-11-30').principalId]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('blobWriter'))]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', format('stfdelib{0}', parameters('suffix')), 'default', 'graphs')]"
+              ]
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', format('stfdelib{0}', parameters('suffix')), 'default', 'graphs')]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', format('stfdelib{0}', parameters('suffix')), 'default', 'graphs'), resourceId('Microsoft.Search/searchServices', format('srch-fde-{0}', parameters('suffix'))), variables('blobReader'))]",
+              "properties": {
+                "principalId": "[reference(resourceId('Microsoft.Search/searchServices', format('srch-fde-{0}', parameters('suffix'))), '2025-05-01', 'full').identity.principalId]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('blobReader'))]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', format('stfdelib{0}', parameters('suffix')), 'default', 'graphs')]"
+              ],
+              "metadata": {
+                "description": "Search reads only the extracted passage text in this container, never originals."
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "ingestion",
+        "library",
+        "search"
+      ]
+    },
+    "insights": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('fde-research-monitor-{0}', variables('suffix'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "monitorName": {
+            "value": "[format('appi-fdek-{0}', variables('suffix'))]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "3035559631812772969"
+            }
+          },
+          "parameters": {
+            "monitorName": {
+              "type": "string",
+              "minLength": 1,
+              "metadata": {
+                "description": "Existing workspace-backed Application Insights component for the Enterprise project."
+              }
+            }
+          },
+          "variables": {
+            "suffix": "[uniqueString(resourceGroup().id, 'azure-fde-enterprise')]"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.CognitiveServices/accounts/projects/connections",
+              "apiVersion": "2026-11-15-preview",
+              "name": "[format('{0}/{1}/{2}', format('ai-fdek-{0}', variables('suffix')), 'fde-enterprise', parameters('monitorName'))]",
+              "properties": {
+                "category": "AppInsights",
+                "authType": "ProjectManagedIdentity",
+                "target": "[resourceId('Microsoft.Insights/components', parameters('monitorName'))]",
+                "isSharedToAll": false,
+                "metadata": {
+                  "ApiType": "Azure",
+                  "ResourceId": "[resourceId('Microsoft.Insights/components', parameters('monitorName'))]",
+                  "ApplicationInsightsConnectionString": "[reference(resourceId('Microsoft.Insights/components', parameters('monitorName')), '2020-02-02').ConnectionString]"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "embedding",
+        "monitor"
       ]
     }
-  ],
+  },
   "outputs": {
-    "config": {
-      "type": "object",
+    "website": {
+      "type": "string",
       "metadata": {
-        "description": "Nonsecret deployment context for the Hosted Agent release and gateway.bicep."
+        "description": "Open this address after running the finish command."
       },
-      "value": {
-        "location": "[parameters('location')]",
-        "site": "[variables('siteName')]",
-        "plan": "[variables('planName')]",
-        "identity": "[variables('identityName')]",
-        "group": "[variables('foundryGroup')]",
-        "account": "[variables('accountName')]",
-        "project": "[variables('projectName')]",
-        "monitor": "[variables('monitorName')]",
-        "webMonitor": "[variables('webMonitorName')]",
-        "vault": "[variables('vaultName')]",
-        "storage": "[variables('storageName')]",
-        "model": "[parameters('model')]",
-        "dailyTurns": "[parameters('dailyTurns')]",
-        "unlimited": "[if(variables('fresh'), false(), parameters('reuse').unlimited)]",
-        "existingSite": "[not(variables('fresh'))]"
-      }
+      "value": "[format('https://{0}', reference('workspace').defaultHostName)]"
+    },
+    "finishCommand": {
+      "type": "string",
+      "metadata": {
+        "description": "Paste this into Azure Cloud Shell to switch on sign-in."
+      },
+      "value": "curl -fsSL https://raw.githubusercontent.com/roie9876/azure-fde/main/finish-setup.py -o finish-setup.py && python3 finish-setup.py"
     }
   }
 }

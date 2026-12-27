@@ -93,7 +93,7 @@ def create_app(database=None, *, scan=None, analyzer=None, index=None, group_ids
 
 
 def _gateway(auth, database, *, scan, group_ids, analyzer=None, index=None, learn=dialogue.offline_learn, model=None):
-    from pilot.jobs import Jobs, Workers
+    from .jobs import Jobs, Workers
 
     if (os.getenv("FDE_RUN_LIVE") != "0" or os.getenv("FDE_PILOT_LIVE", "0") != "0"
             or getattr(index, "offline", True) is not True
@@ -382,7 +382,7 @@ def workspace_routes(auth, library, chat, lifespan, *, scan=None, analyzer=None,
 
 
 def rehearsal_routes(app, jobs, workers):
-    from pilot.jobs import Conflict, Full
+    from .jobs import Conflict, Full
 
     @app.post("/api/jobs", status_code=202)
     async def submit(data: Question, idempotency_key: UUID4 = Header(), owner=Depends(job_owner)):
