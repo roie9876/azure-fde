@@ -52,6 +52,16 @@ class Installer(unittest.IsolatedAsyncioTestCase):
         self.assertIn("'FDE_INTERACTIVE_DEPLOYMENT', parameters('answerModel')", json.dumps(self.template['variables'])
                       + json.dumps(self.template['resources']))
 
+    def test_operating_defaults(self):
+        for name in ('chatCapacity', 'embeddingCapacity'):
+            self.assertEqual(self.template['parameters'][name]['defaultValue'], 200)
+        elements = {item['name']: item for step in self.wizard['steps'] for item in step['elements']}
+        self.assertEqual(elements['speed']['defaultValue'], 200)
+        self.assertIs(self.template['variables']['siteDefaults']['alwaysOn'], True)
+        logs = [item['properties']['applicationLogs'] for item in resources(self.template)
+                if item['type'] == 'Microsoft.Web/sites/config' and 'logs' in item['name']]
+        self.assertEqual(logs, [{'fileSystem': {'level': 'Information'}}] * 2)
+
     def test_recording_reaches_only_the_website(self):
         self.assertEqual(self.template['parameters']['recordConversations']['defaultValue'], 'Yes')
         sites = {item['properties']['siteConfig'] for item in resources(self.template) if item['type'] == 'Microsoft.Web/sites'}

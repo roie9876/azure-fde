@@ -169,6 +169,7 @@ Azure FDE is a **pilot**, not a finished product.
 | Step 2 says your account may not create app registrations | Ask someone with the **Application Administrator** role to run the same command. They also need Owner on the resource group. |
 | Step 2 says your organisation blocks public storage | Run the button again with the same resource group and region, and choose **Private**. |
 | The site is slow or shows an error right after installing | Wait a few minutes and reload. The first start is slow on the small size. |
+| New documents stay in processing for a long time | In the Azure portal, open the web app starting with `fde-ingest`, then **Settings > Configuration**, and check that **Always On** is on. Some companies switch it off automatically to save money. |
 | Anything else | [Open an issue](https://github.com/roie9876/azure-fde/issues). Don't include company information. |
 
 ## For technical readers

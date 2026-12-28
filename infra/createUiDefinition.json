@@ -209,7 +209,7 @@
             "min": 30,
             "max": 300,
             "subLabel": "thousand tokens per minute",
-            "defaultValue": 100,
+            "defaultValue": 200,
             "showStepMarkers": false,
             "toolTip": "A ceiling, not a charge: you pay only for what is used. Lower it if Azure reports not enough model quota.",
             "constraints": {

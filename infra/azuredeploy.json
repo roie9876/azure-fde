@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "4835821419834102952"
+      "templateHash": "13305570633821844183"
     },
     "name": "Azure FDE",
     "description": "Creates every Azure resource Azure FDE needs and installs the app. Sign-in is switched on afterwards with one command."
@@ -85,7 +85,7 @@
     },
     "chatCapacity": {
       "type": "int",
-      "defaultValue": 100,
+      "defaultValue": 200,
       "minValue": 30,
       "maxValue": 1000,
       "metadata": {
@@ -94,7 +94,7 @@
     },
     "embeddingCapacity": {
       "type": "int",
-      "defaultValue": 100,
+      "defaultValue": 200,
       "minValue": 10,
       "maxValue": 1000,
       "metadata": {
@@ -502,6 +502,36 @@
         "plan",
         "search",
         "workspace"
+      ]
+    },
+    "workspaceLogs": {
+      "type": "Microsoft.Web/sites/config",
+      "apiVersion": "2024-11-01",
+      "name": "[format('{0}/{1}', variables('workspaceName'), 'logs')]",
+      "properties": {
+        "applicationLogs": {
+          "fileSystem": {
+            "level": "Information"
+          }
+        }
+      },
+      "dependsOn": [
+        "workspace"
+      ]
+    },
+    "workerLogs": {
+      "type": "Microsoft.Web/sites/config",
+      "apiVersion": "2024-11-01",
+      "name": "[format('{0}/{1}', variables('workerName'), 'logs')]",
+      "properties": {
+        "applicationLogs": {
+          "fileSystem": {
+            "level": "Information"
+          }
+        }
+      },
+      "dependsOn": [
+        "worker"
       ]
     },
     "configuration": {

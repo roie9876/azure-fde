@@ -34,12 +34,12 @@ param answerCapacity int = 300
 @description('Speed limit of gpt-5.4-mini, which always reads documents and plans searches, in thousands of tokens per minute. This is a ceiling, not a charge.')
 @minValue(30)
 @maxValue(1000)
-param chatCapacity int = 100
+param chatCapacity int = 200
 
 @description('Speed limit of the document indexing model, in thousands of tokens per minute.')
 @minValue(10)
 @maxValue(1000)
-param embeddingCapacity int = 100
+param embeddingCapacity int = 200
 
 @description('Yes records every question and answer in clear text in Application Insights, for anyone who can read that resource. The site tells users before they ask.')
 @allowed(['Yes', 'No'])
@@ -402,6 +402,18 @@ resource worker 'Microsoft.Web/sites@2024-11-01' = {
     properties: { allow: false }
     dependsOn: [ftp]
   }
+}
+
+resource workspaceLogs 'Microsoft.Web/sites/config@2024-11-01' = {
+  parent: workspace
+  name: 'logs'
+  properties: { applicationLogs: { fileSystem: { level: 'Information' } } }
+}
+
+resource workerLogs 'Microsoft.Web/sites/config@2024-11-01' = {
+  parent: worker
+  name: 'logs'
+  properties: { applicationLogs: { fileSystem: { level: 'Information' } } }
 }
 
 @description('Open this address after running the finish command.')

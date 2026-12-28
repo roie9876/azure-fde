@@ -69,7 +69,7 @@ python3 finish-setup.py rg-azure-fde
 | `answerModel` | `gpt-6.3-astra` | Used by the website chat and the research agent: `gpt-6.3-astra`, `gpt-6.1-sol`, `gpt-5.4` or `gpt-5.4-mini`. `gpt-5.4-mini` is always deployed for documents and search planning |
 | `recordConversations` | `Yes` | Records questions and answers in Application Insights and the Foundry agent traces |
 | `answerCapacity` | `300` | Thousands of tokens per minute for the answer model, subject to quota |
-| `chatCapacity`, `embeddingCapacity` | `100` | Thousands of tokens per minute, subject to quota |
+| `chatCapacity`, `embeddingCapacity` | `200` | Thousands of tokens per minute, subject to quota |
 
 ## Permissions
 
