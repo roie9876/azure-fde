@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "3211837817432320030"
+      "templateHash": "16539341600058196564"
     },
     "name": "Azure FDE",
     "description": "Creates every Azure resource Azure FDE needs and installs the app. Sign-in is switched on afterwards with one command."
@@ -317,7 +317,7 @@
       "condition": "[not(equals(parameters('answerModel'), 'gpt-5.4-mini'))]",
       "type": "Microsoft.CognitiveServices/accounts/deployments",
       "apiVersion": "2025-06-01",
-      "name": "[format('{0}/{1}', format('ai-fdek-{0}', variables('suffix')), parameters('answerModel'))]",
+      "name": "[format('{0}/{1}', format('ai-fdek-{0}', variables('suffix')), if(equals(parameters('answerModel'), 'gpt-5.4-mini'), 'not-used', parameters('answerModel')))]",
       "sku": {
         "name": "[parameters('modelProcessing')]",
         "capacity": "[parameters('answerCapacity')]"

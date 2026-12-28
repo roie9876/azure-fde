@@ -46,6 +46,7 @@ class Installer(unittest.IsolatedAsyncioTestCase):
         models = [item for item in resources(self.template) if item['type'] == 'Microsoft.CognitiveServices/accounts/deployments']
         chosen, = [item for item in models if item['properties']['model']['name'] == "[parameters('answerModel')]"]
         self.assertEqual(chosen['condition'], "[not(equals(parameters('answerModel'), 'gpt-5.4-mini'))]")
+        self.assertIn("if(equals(parameters('answerModel'), 'gpt-5.4-mini'), 'not-used', parameters('answerModel'))", chosen['name'])
         self.assertEqual(self.template['parameters']['answerModel']['allowedValues'], list(ANSWER_MODELS))
         self.assertEqual(tuple(self.template['variables']['answerVersions']), REPORT_MODELS)
         self.assertIn("'FDE_INTERACTIVE_DEPLOYMENT', parameters('answerModel')", json.dumps(self.template['variables'])

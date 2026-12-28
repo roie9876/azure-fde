@@ -176,7 +176,8 @@ resource embedding 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01'
 
 resource answers 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = if (answerModel != 'gpt-5.4-mini') {
   parent: foundry
-  name: answerModel
+  // Azure checks names even when the condition is false, so this must differ from the chat deployment.
+  name: answerModel == 'gpt-5.4-mini' ? 'not-used' : answerModel
   sku: { name: modelProcessing, capacity: answerCapacity }
   properties: {
     model: { format: 'OpenAI', name: answerModel, version: answerVersions[?answerModel] ?? '' }
