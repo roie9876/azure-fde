@@ -65,18 +65,30 @@
           },
           {
             "name": "model",
-            "type": "Microsoft.Common.OptionsGroup",
-            "label": "Answer quality",
-            "defaultValue": "Best (gpt-6.3-astra)",
-            "toolTip": "The AI model that writes the answers. The lower-cost model charges about a tenth as much per question but makes more mistakes. A small model for reading documents is always installed.",
+            "type": "Microsoft.Common.DropDown",
+            "label": "AI model for answers",
+            "defaultValue": "Best quality (gpt-6.3-astra)",
+            "toolTip": "The model that writes answers and designs. You pay only for what is used. A small model for reading documents is always installed as well.",
             "constraints": {
               "allowedValues": [
                 {
-                  "label": "Best (gpt-6.3-astra)",
+                  "label": "Best quality (gpt-6.3-astra)",
+                  "description": "Recommended for design questions. Highest price",
                   "value": "gpt-6.3-astra"
                 },
                 {
-                  "label": "Lower cost (gpt-5.4-mini)",
+                  "label": "Balanced (gpt-6.1-sol)",
+                  "description": "Good for design questions. About a quarter of the price",
+                  "value": "gpt-6.1-sol"
+                },
+                {
+                  "label": "Balanced, earlier generation (gpt-5.4)",
+                  "description": "Good for design questions. About a third of the price",
+                  "value": "gpt-5.4"
+                },
+                {
+                  "label": "Lowest cost (gpt-5.4-mini)",
+                  "description": "Short questions only. Not recommended for design",
                   "value": "gpt-5.4-mini"
                 }
               ],
@@ -164,8 +176,8 @@
             "subLabel": "thousand tokens per minute",
             "defaultValue": 300,
             "showStepMarkers": false,
-            "toolTip": "A ceiling, not a charge. Lower it if Azure reports not enough quota for gpt-6.3-astra. Low values make long answers slower.",
-            "visible": "[equals(steps('options').model, 'gpt-6.3-astra')]",
+            "toolTip": "A ceiling, not a charge. Lower it if Azure reports not enough quota for the answer model. Low values make long answers slower.",
+            "visible": "[not(equals(steps('options').model, 'gpt-5.4-mini'))]",
             "constraints": {
               "required": false
             }

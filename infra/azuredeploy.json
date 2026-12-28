@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "4526716380278685740"
+      "templateHash": "3211837817432320030"
     },
     "name": "Azure FDE",
     "description": "Creates every Azure resource Azure FDE needs and installs the app. Sign-in is switched on afterwards with one command."
@@ -66,10 +66,12 @@
       "defaultValue": "gpt-6.3-astra",
       "allowedValues": [
         "gpt-6.3-astra",
+        "gpt-6.1-sol",
+        "gpt-5.4",
         "gpt-5.4-mini"
       ],
       "metadata": {
-        "description": "Model that writes the answers. gpt-6.3-astra gives the best answers. gpt-5.4-mini costs about a tenth as much per question and makes more mistakes."
+        "description": "Model that writes the answers and designs. gpt-5.4-mini suits short questions only and is not recommended for design work."
       }
     },
     "answerCapacity": {
@@ -78,7 +80,7 @@
       "minValue": 30,
       "maxValue": 1000,
       "metadata": {
-        "description": "Speed limit of gpt-6.3-astra, in thousands of tokens per minute. This is a ceiling, not a charge."
+        "description": "Speed limit of the answer model, in thousands of tokens per minute. Ignored for gpt-5.4-mini, which uses chatCapacity. This is a ceiling, not a charge."
       }
     },
     "chatCapacity": {
@@ -87,7 +89,7 @@
       "minValue": 30,
       "maxValue": 1000,
       "metadata": {
-        "description": "Speed limit of gpt-5.4-mini, which also reads documents and plans searches, in thousands of tokens per minute. This is a ceiling, not a charge."
+        "description": "Speed limit of gpt-5.4-mini, which always reads documents and plans searches, in thousands of tokens per minute. This is a ceiling, not a charge."
       }
     },
     "embeddingCapacity": {
@@ -134,6 +136,11 @@
     "workspaceName": "[format('fde-workspace-{0}', variables('suffix'))]",
     "workerName": "[format('fde-ingest-{0}', variables('suffix'))]",
     "isPrivate": "[equals(parameters('storageNetwork'), 'Private')]",
+    "answerVersions": {
+      "gpt-6.3-astra": "2026-12-11",
+      "gpt-6.1-sol": "2026-09-29",
+      "gpt-5.4": "2026-03-05"
+    },
     "siteDefaults": {
       "linuxFxVersion": "PYTHON|3.12",
       "alwaysOn": true,
@@ -307,10 +314,10 @@
       ]
     },
     "answers": {
-      "condition": "[equals(parameters('answerModel'), 'gpt-6.3-astra')]",
+      "condition": "[not(equals(parameters('answerModel'), 'gpt-5.4-mini'))]",
       "type": "Microsoft.CognitiveServices/accounts/deployments",
       "apiVersion": "2025-06-01",
-      "name": "[format('{0}/{1}', format('ai-fdek-{0}', variables('suffix')), 'gpt-6.3-astra')]",
+      "name": "[format('{0}/{1}', format('ai-fdek-{0}', variables('suffix')), parameters('answerModel'))]",
       "sku": {
         "name": "[parameters('modelProcessing')]",
         "capacity": "[parameters('answerCapacity')]"
@@ -318,8 +325,8 @@
       "properties": {
         "model": {
           "format": "OpenAI",
-          "name": "gpt-6.3-astra",
-          "version": "2026-12-11"
+          "name": "[parameters('answerModel')]",
+          "version": "[coalesce(tryGet(variables('answerVersions'), parameters('answerModel')), '')]"
         }
       },
       "dependsOn": [

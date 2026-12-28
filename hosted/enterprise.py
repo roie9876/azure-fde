@@ -20,7 +20,7 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace import SpanKind, StatusCode
 
 from fde import learn
-from fde.runtime import FOUNDRY_SCOPE, RESEARCH_PHASES, SourceError, public_question
+from fde.runtime import ANSWER_MODELS, FOUNDRY_SCOPE, RESEARCH_PHASES, SourceError, public_question
 from research import focused, solo, topology
 from research.runner import JOB_SECONDS, Research, body, prepare
 
@@ -265,7 +265,7 @@ def create_agent(run=None):
         client = AsyncOpenAI(base_url=f'https://{account}.openai.azure.com/openai/v1/', max_retries=0, timeout=45,
                              api_key=get_bearer_token_provider(identity, FOUNDRY_SCOPE))
         deployment = os.environ['FDE_DEPLOYMENT']
-        if deployment not in ('gpt-5.4-mini', 'gpt-6.3-astra'):
+        if deployment not in ANSWER_MODELS:
             raise RuntimeError('Unexpected research deployment.')
 
         async def create(**options):

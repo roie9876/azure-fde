@@ -30,7 +30,7 @@ from .graphs import CONTAINER, ROUTING, GraphWriter, ManagedGraphs, RetrievalCho
 from .identity import EnterpriseEntra
 from .ingestion import ANALYZER_VERSION, LibraryAnalyzer
 from .onboarding import GROUPS
-from .runtime import FOUNDRY_SCOPE
+from .runtime import ANSWER_MODELS, FOUNDRY_SCOPE, SMALL_MODEL
 
 
 def app_service_peer():
@@ -244,8 +244,8 @@ def create_gateway():
     from .model import AzureModel
 
     auth = settings('gateway')
-    interactive = os.getenv('FDE_INTERACTIVE_DEPLOYMENT', 'gpt-5.4-mini')
-    if interactive not in ('gpt-5.4-mini', 'gpt-6.3-astra'):
+    interactive = os.getenv('FDE_INTERACTIVE_DEPLOYMENT', SMALL_MODEL)
+    if interactive not in ANSWER_MODELS:
         raise ValueError('Unknown Enterprise interactive deployment.')
     releases = approved_graphs(os.getenv('FDE_GRAPH_RELEASES', '[]'))
     handoffs = approved_handoffs(os.getenv('FDE_GRAPH_HANDOFFS', '[]'))

@@ -9,6 +9,9 @@ ROOT = Path(__file__).resolve().parents[1]
 FOUNDRY_SCOPE = "https://ai.azure.com/.default"
 SCOPE_MESSAGE = ('I can only help with questions about Azure or Microsoft. '
                  'Which Azure service or Microsoft product is your question about?')
+SMALL_MODEL = 'gpt-5.4-mini'
+REPORT_MODELS = ('gpt-6.3-astra', 'gpt-6.1-sol', 'gpt-5.4')
+ANSWER_MODELS = (*REPORT_MODELS, SMALL_MODEL)
 RESEARCH_PHASES = {
     'scope': 'Checking topic', 'quick': 'Preparing a short answer', 'standard': 'Checking the decision',
     'design': 'Planning the architecture', 'lead': 'Considering the question', 'plan_design': 'Planning decisions',

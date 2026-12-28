@@ -59,8 +59,21 @@ Azure opens a short wizard:
 | Page | What to do |
 | --- | --- |
 | **Basics** | Pick your subscription. Under *Resource group* choose **Create new** and name it, for example `rg-azure-fde`. Pick the region closest to you. |
-| **Options** | Leave everything as it is, unless you have a reason to change it. *Answer quality* picks the AI model: the best one costs more per question. |
+| **Options** | Leave everything as it is, unless you have a reason to change it. To pick a different AI model, see [Choose the AI model](#choose-the-ai-model). |
 | **Review + create** | Press **Create** and wait until Azure says the deployment is complete. |
+
+### Choose the AI model
+
+The wizard's *AI model for answers* list has four options. The first two price columns are per million tokens in Sweden Central; a token is roughly three quarters of a word. The last column is what one large network design cost in our single test.
+
+| Model | Good for | Text read | Text written | One large design |
+| --- | --- | --- | --- | --- |
+| **`gpt-6.3-astra`** (default) | Best quality, including architecture and design | $9.60 | $48 | About $5.60 |
+| **`gpt-6.1-sol`** | Design questions at about a quarter of the price | $2.40 | $12 | About $0.60 |
+| **`gpt-5.4`** | Design questions at about a third of the price, earlier generation | $2.75 | $16.50 | About $1.10 |
+| **`gpt-5.4-mini`** | Short questions only. **Not recommended for design** | $0.83 | $4.95 | About $0.25, but incomplete |
+
+To change it later, see [Change the answer model](docs/technical-guide.md#change-the-answer-model).
 
 ### Step 2: Install the app and switch on sign-in
 
@@ -101,7 +114,7 @@ Everything goes into the one resource group you picked in the wizard.
 | Azure resource | What it is for |
 | --- | --- |
 | **App Service plan** and two **web apps** | Run the website, and a background worker that reads new documents |
-| **Microsoft Foundry** account and project | Hosts the AI: the model that writes answers (`gpt-6.3-astra`), a small model for reading documents and planning searches (`gpt-5.4-mini`), a model that helps search (`text-embedding-3-large`), document reading and the Azure research agent |
+| **Microsoft Foundry** account and project | Hosts the AI: the model you chose for answers (`gpt-6.3-astra` by default), a small model for reading documents and planning searches (`gpt-5.4-mini`), a model that helps search (`text-embedding-3-large`), document reading and the Azure research agent |
 | **Azure AI Search** (Basic) | Finds the right passages in your documents |
 | **Storage account** | Keeps your documents, their extracted text and the list of who may read them |
 | **Private network**: virtual network, 3 private endpoints, 3 DNS zones | Keeps the storage account off the public internet. Only with the *Private* option, which is the default. |
@@ -121,8 +134,7 @@ You pay Microsoft for the Azure resources. Azure FDE itself is free.
 | App Service, B1 | 13 a month |
 | Private network | 24 a month |
 | **Fixed total** | **About 111 a month**, or 87 with public storage |
-| Answers with `gpt-6.3-astra` | Extra: 9.60 per million tokens read, 48 per million written |
-| Reading documents, or answers with `gpt-5.4-mini` | Extra: about a tenth of that |
+| Asking questions and reading documents | Extra, depends on use and on the [model you choose](#choose-the-ai-model) |
 
 These are list prices for Sweden Central on 28 December 2026, without taxes or discounts. **The fixed part is charged even when nobody uses the site.** Set a [budget alert](https://learn.microsoft.com/azure/cost-management-billing/costs/tutorial-acm-create-budgets) if you plan to keep it.
 

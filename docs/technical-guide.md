@@ -62,12 +62,12 @@ python3 finish-setup.py rg-azure-fde
 
 | Parameter | Default | Notes |
 | --- | --- | --- |
-| `location` | `swedencentral` | Limited to regions that offer Hosted Agents, Content Understanding and all three models |
+| `location` | `swedencentral` | Limited to regions that offer Hosted Agents, Content Understanding and all the models |
 | `modelProcessing` | `DataZoneStandard` | `GlobalStandard` can process text in any Azure region |
 | `storageNetwork` | `Private` | `Public` removes the virtual network and private endpoints and enables entity graphs |
 | `appServiceSize` | `B1` | One plan for both apps |
-| `answerModel` | `gpt-6.3-astra` | Used by the website chat and the research agent. `gpt-5.4-mini` is the lower-cost choice and is always deployed for documents and search planning |
-| `answerCapacity` | `300` | Thousands of tokens per minute for `gpt-6.3-astra`, subject to quota |
+| `answerModel` | `gpt-6.3-astra` | Used by the website chat and the research agent: `gpt-6.3-astra`, `gpt-6.1-sol`, `gpt-5.4` or `gpt-5.4-mini`. `gpt-5.4-mini` is always deployed for documents and search planning |
+| `answerCapacity` | `300` | Thousands of tokens per minute for the answer model, subject to quota |
 | `chatCapacity`, `embeddingCapacity` | `100` | Thousands of tokens per minute, subject to quota |
 
 ## Permissions
@@ -128,7 +128,7 @@ Set these as environment variables on the App Service apps.
 
 | Setting | Purpose |
 | --- | --- |
-| `FDE_INTERACTIVE_DEPLOYMENT` | Chat model for answers: `gpt-6.3-astra` or `gpt-5.4-mini`. The setup command gives the research agent the same model |
+| `FDE_INTERACTIVE_DEPLOYMENT` | Answer model. Must match the name of a deployed model from the `answerModel` list. The setup command gives the research agent the same model |
 | `FDE_ENTERPRISE_RESEARCH` | `1` when the research agent is installed |
 | `FDE_ENTITY_GRAPHS` | `1` builds entity graphs. Needs public storage |
 | `FDE_GROUP_PLATFORM_ID`, `FDE_GROUP_OPERATIONS_ID` | Groups for shared libraries |
@@ -136,6 +136,10 @@ Set these as environment variables on the App Service apps.
 ## Update an installation
 
 Click the button again with the **same resource group, region and options**, then run the setup command again. Documents are kept. The site shows [a setup page](../fde/setup_page.py) in between, so nobody can use it until the command has finished. Settings you added by hand are replaced and need to be added again.
+
+## Change the answer model
+
+Follow [Update an installation](#update-an-installation) and pick another model in the wizard. The setup command moves the website and the research agent to it. The previous model stays deployed but costs nothing while unused; you can delete it in Microsoft Foundry.
 
 ## Develop locally
 

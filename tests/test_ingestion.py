@@ -358,6 +358,14 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(pilot.state.library.catalog.scan_required)
                     self.assertNotIn('/api/knowledge/processing/scan-check', {route.path for route in pilot.routes})
                 self.assertTrue(research.args[0].is_closed)
+            from fde.runtime import ANSWER_MODELS
+            for name in ANSWER_MODELS:
+                with patch.dict(os.environ, FDE_INTERACTIVE_DEPLOYMENT=name):
+                    chosen = gateway.create_gateway()
+                    async with chosen.router.lifespan_context(chosen):
+                        self.assertEqual(chosen.state.chat.model.name, name)
+            with patch.dict(os.environ, FDE_INTERACTIVE_DEPLOYMENT='gpt-6-luna'), self.assertRaises(ValueError):
+                gateway.create_gateway()
             app = gateway.create_gateway()
             async with app.router.lifespan_context(app):
                 self.assertIsNone(app.state.chat.recorder)

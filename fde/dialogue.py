@@ -20,7 +20,7 @@ from .graph_checks import Digest, cited_path
 from .identity import require_action
 from .ingestion import IngestionError
 from .library import unavailable
-from .runtime import RESEARCH_PHASES, SCOPE_MESSAGE, SourceError, now, public_question
+from .runtime import REPORT_MODELS, RESEARCH_PHASES, SCOPE_MESSAGE, SourceError, now, public_question
 
 
 LEARN = {
@@ -628,7 +628,7 @@ class Dialogue:
         if not terms:
             raise UnsupportedAnswer()
         subject = next((term for term in terms if term in products), None)
-        if getattr(self.model, 'name', None) == 'gpt-6.3-astra':
+        if getattr(self.model, 'name', None) in REPORT_MODELS:
             agent = re.search(r'\b(?:agents?|bing|web\s*search)\b', question, re.I)
             if agent and 'Microsoft Foundry' in products and not re.search(r'\b(?:container apps|devops)\b', turn.question, re.I):
                 subject = 'Microsoft Foundry'
@@ -909,8 +909,8 @@ class Dialogue:
                 raise PublicResearchFailed(failure) from None
 
         try:
-            astra = getattr(self.model, 'name', None) == 'gpt-6.3-astra'
-            async with self.slots, asyncio.timeout(1740 if turn.deep_research else 480 if astra else 240):
+            detailed = getattr(self.model, 'name', None) in REPORT_MODELS
+            async with self.slots, asyncio.timeout(1740 if turn.deep_research else 480 if detailed else 240):
                 turn.status = 'searching'
                 private = await asyncio.to_thread(self.validate, user, turn.sources, turn.graph)
                 if private and self.collections is not None:
@@ -981,9 +981,9 @@ class Dialogue:
                         result['citations'].append(dict(item, location=f'Original image {evidence.image}',
                                                         text=evidence.observation.strip()))
                     interpretation = visual.answer.strip()
-                    if not astra:
+                    if not detailed:
                         originals.clear()
-                    if not astra and 'learn' not in turn.sources and not documents:
+                    if not detailed and 'learn' not in turn.sources and not documents:
                         if not visual.answer.strip() or {item['source'] for item in result['citations']} != set(private):
                             raise UnsupportedAnswer()
                         turn.result = dict(result, retrieval='vision', report=visual.answer.strip(), claims=[],
@@ -1035,7 +1035,7 @@ class Dialogue:
                     claims = []
                 else:
                     progress({'step': 'writing'})
-                    if (articles or (astra and private)) and not turn.graph and not turn.calculation and citations and not result['failed']:
+                    if (articles or (detailed and private)) and not turn.graph and not turn.calculation and citations and not result['failed']:
                         stage = 'synthesis'
                         counts = {key: result['run'][key] for key in ('tools', 'tokens') if key in result.get('run', {})}
                         show_step('synthesis', 'Combining the selected evidence', **counts)

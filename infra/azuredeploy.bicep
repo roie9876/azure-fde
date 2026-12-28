@@ -22,16 +22,16 @@ param location string = 'swedencentral'
 @allowed(['DataZoneStandard', 'GlobalStandard'])
 param modelProcessing string = 'DataZoneStandard'
 
-@description('Model that writes the answers. gpt-6.3-astra gives the best answers. gpt-5.4-mini costs about a tenth as much per question and makes more mistakes.')
-@allowed(['gpt-6.3-astra', 'gpt-5.4-mini'])
+@description('Model that writes the answers and designs. gpt-5.4-mini suits short questions only and is not recommended for design work.')
+@allowed(['gpt-6.3-astra', 'gpt-6.1-sol', 'gpt-5.4', 'gpt-5.4-mini'])
 param answerModel string = 'gpt-6.3-astra'
 
-@description('Speed limit of gpt-6.3-astra, in thousands of tokens per minute. This is a ceiling, not a charge.')
+@description('Speed limit of the answer model, in thousands of tokens per minute. Ignored for gpt-5.4-mini, which uses chatCapacity. This is a ceiling, not a charge.')
 @minValue(30)
 @maxValue(1000)
 param answerCapacity int = 300
 
-@description('Speed limit of gpt-5.4-mini, which also reads documents and plans searches, in thousands of tokens per minute. This is a ceiling, not a charge.')
+@description('Speed limit of gpt-5.4-mini, which always reads documents and plans searches, in thousands of tokens per minute. This is a ceiling, not a charge.')
 @minValue(30)
 @maxValue(1000)
 param chatCapacity int = 100
@@ -54,6 +54,11 @@ var tags = { application: 'azure-fde-enterprise', installer: 'deploy-to-azure' }
 var workspaceName = 'fde-workspace-${suffix}'
 var workerName = 'fde-ingest-${suffix}'
 var isPrivate = storageNetwork == 'Private'
+var answerVersions = {
+  'gpt-6.3-astra': '2026-12-11'
+  'gpt-6.1-sol': '2026-09-29'
+  'gpt-5.4': '2026-03-05'
+}
 
 func role(id string) string => subscriptionResourceId('Microsoft.Authorization/roleDefinitions', id)
 
@@ -169,12 +174,12 @@ resource embedding 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01'
   dependsOn: [chat]
 }
 
-resource answers 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = if (answerModel == 'gpt-6.3-astra') {
+resource answers 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = if (answerModel != 'gpt-5.4-mini') {
   parent: foundry
-  name: 'gpt-6.3-astra'
+  name: answerModel
   sku: { name: modelProcessing, capacity: answerCapacity }
   properties: {
-    model: { format: 'OpenAI', name: 'gpt-6.3-astra', version: '2026-12-11' }
+    model: { format: 'OpenAI', name: answerModel, version: answerVersions[?answerModel] ?? '' }
   }
   dependsOn: [embedding]
 }

@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 import httpx
 
+from fde.runtime import ANSWER_MODELS, REPORT_MODELS
 from infra import build
 
 
@@ -43,8 +44,10 @@ class Installer(unittest.IsolatedAsyncioTestCase):
     def test_answers_use_the_best_model_by_default(self):
         self.assertEqual(self.template['parameters']['answerModel']['defaultValue'], 'gpt-6.3-astra')
         models = [item for item in resources(self.template) if item['type'] == 'Microsoft.CognitiveServices/accounts/deployments']
-        astra, = [item for item in models if item['properties']['model']['name'] == 'gpt-6.3-astra']
-        self.assertEqual(astra['condition'], "[equals(parameters('answerModel'), 'gpt-6.3-astra')]")
+        chosen, = [item for item in models if item['properties']['model']['name'] == "[parameters('answerModel')]"]
+        self.assertEqual(chosen['condition'], "[not(equals(parameters('answerModel'), 'gpt-5.4-mini'))]")
+        self.assertEqual(self.template['parameters']['answerModel']['allowedValues'], list(ANSWER_MODELS))
+        self.assertEqual(tuple(self.template['variables']['answerVersions']), REPORT_MODELS)
         self.assertIn("'FDE_INTERACTIVE_DEPLOYMENT', parameters('answerModel')", json.dumps(self.template['variables'])
                       + json.dumps(self.template['resources']))
 
