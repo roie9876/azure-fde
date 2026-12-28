@@ -321,6 +321,8 @@ var shared = {
   FDE_TRACE_PUBLIC_TURNS: '0'
   OTEL_SDK_DISABLED: 'true'
   OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: 'false'
+  APPLICATIONINSIGHTS_CONNECTION_STRING: monitor.properties.ConnectionString
+  ApplicationInsightsAgent_EXTENSION_VERSION: '~3'
   SCM_DO_BUILD_DURING_DEPLOYMENT: 'true'
   ENABLE_ORYX_BUILD: 'true'
   ORYX_DISABLE_COMPRESSION: 'true'
@@ -330,7 +332,6 @@ var workspaceSettings = union(shared, {
   FDE_INTERACTIVE_DEPLOYMENT: answerModel
   FDE_TRACE_ENTERPRISE_TURNS: recordConversations == 'Yes' ? '1' : '0'
   FDE_CHAT_DAYS: chatHistoryDays > 0 ? string(chatHistoryDays) : ''
-  APPLICATIONINSIGHTS_CONNECTION_STRING: monitor.properties.ConnectionString
   FDE_IDENTITY_CLIENT_ID: retrieval.outputs.clientId
   FDE_CONFIG_CLIENT_ID: configuration.outputs.clientId
 })
@@ -339,6 +340,7 @@ var workerSettings = union(shared, {
   FDE_IDENTITY_CLIENT_ID: ingestion.outputs.clientId
   FDE_WORKSPACE_HOST: workspace.properties.defaultHostName
 })
+var siteTags = union(tags, { 'hidden-link: /app-insights-resource-id': monitor.id })
 var siteDefaults = {
   linuxFxVersion: 'PYTHON|3.12'
   alwaysOn: true
@@ -352,7 +354,7 @@ var siteDefaults = {
 resource workspace 'Microsoft.Web/sites@2024-11-01' = {
   name: workspaceName
   location: location
-  tags: tags
+  tags: siteTags
   kind: 'app,linux'
   identity: {
     type: 'UserAssigned'
@@ -387,7 +389,7 @@ resource workspace 'Microsoft.Web/sites@2024-11-01' = {
 resource worker 'Microsoft.Web/sites@2024-11-01' = {
   name: workerName
   location: location
-  tags: tags
+  tags: siteTags
   kind: 'app,linux'
   identity: {
     type: 'UserAssigned'

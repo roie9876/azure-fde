@@ -158,9 +158,10 @@ def workspace_routes(auth, library, chat, lifespan, *, scan=None, analyzer=None,
                 response.headers['Content-Security-Policy'] = response.headers['Content-Security-Policy'].replace(
                     "connect-src 'self' ", "connect-src 'self' https://raw.githubusercontent.com https://api.github.com ")
             return response
-        except Exception:
+        except Exception as error:
             if not azure:
                 raise
+            request.scope['fde.error'] = type(error).__name__
             return JSONResponse({'detail': 'The enterprise service is unavailable.'}, status_code=503,
                                 headers={'Cache-Control': 'no-store'})
 
@@ -213,15 +214,6 @@ def workspace_routes(auth, library, chat, lifespan, *, scan=None, analyzer=None,
         return library.preview(require_action("ask"), source_id.hex, revision)
 
     if azure:
-        @app.get('/api/knowledge/test.pdf')
-        def test_document():
-            with catalog.transaction() as connection:
-                _, actions = catalog.access(connection)
-                if not catalog.audiences('folder', actions):
-                    raise HTTPException(403, 'An approved folder audience is required.')
-            return Response(sample_pdf(verification=True), media_type='application/pdf', headers={
-                'Cache-Control': 'no-store', 'Content-Disposition': 'attachment; filename="Atlas verification.pdf"'})
-
         @app.get('/api/knowledge/processing')
         def processing():
             return catalog.processing_status()

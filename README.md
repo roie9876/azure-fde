@@ -104,7 +104,7 @@ The command finds your installation by itself. It is safe to run again if anythi
 1. Press **New chat** and ask *How can a website in Azure App Service read files from Blob Storage without using the public internet? Draw the path.*
 2. Scroll down to **Sources**, open one and compare it with the answer. Very simple questions can get a quick answer without sources.
 3. Open **Knowledge** and switch on **Allow personal sources**. This is needed once, and lets people add their own documents.
-4. Choose **Test with PDF** in the menu on the left. It is a harmless sample. Follow the steps, wait until it says it is ready, and ask the suggested question.
+4. In **Knowledge**, choose **Add source** and pick a document of your own, such as a PDF. Follow the steps, wait until it says it is ready, and ask something the document answers.
 
 ### Invite other people
 
@@ -129,7 +129,7 @@ Everything goes into the one resource group you picked in the wizard.
 | **Private network**: virtual network, 3 private endpoints, 3 DNS zones | Keeps the storage account off the public internet. Only with the *Private* option, which is the default. |
 | **Key Vault** | A locked store for connection secrets. Empty after installation. |
 | **3 managed identities** | Let the parts talk to each other without passwords, each with only the access it needs |
-| **Application Insights** and **Log Analytics** | Health records: timings, steps and errors. [Questions and answers](#see-questions-and-answers) only if you turn that on |
+| **Application Insights** and **Log Analytics** | Health records from both web apps and the research agent: timings, steps and errors. [Questions and answers](#see-questions-and-answers) only if you turn that on |
 
 Step 2 also adds two app registrations in Microsoft Entra, *Azure FDE* and *Azure FDE API*, for sign-in.
 

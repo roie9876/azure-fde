@@ -64,10 +64,10 @@ def runtime_inputs(role):
     if role not in ('gateway', 'worker'):
         raise ValueError('Unknown enterprise role.')
     modules = '''azure_catalog azure_library azure_runtime azure_storage browser external foundry_index gateway
-                 graph_checks graphs history identity indexing ingestion library onboarding repo_graph runtime setup_page structured version'''.split()
+                 graph_checks graphs history identity indexing ingestion library onboarding repo_graph runtime setup_page structured telemetry version'''.split()
     files = {f'fde/{name}.py' for name in modules}
-    dependencies = set('''aiohttp azure-identity azure-storage-blob defusedxml fastapi httpx openai openpyxl
-                          pydantic pyjwt pypdf uvicorn'''.split())
+    dependencies = set('''aiohttp azure-identity azure-monitor-opentelemetry-exporter azure-storage-blob defusedxml fastapi httpx openai
+                          openpyxl opentelemetry-sdk pydantic pyjwt pypdf uvicorn'''.split())
     if role == 'gateway':
         files.update({'fde/enterprise.html', 'fde/enterprise.py', 'fde/dialogue.py', 'fde/articles.py', 'fde/learn.py', 'fde/topics.py',
                       'fde/graph_reader.py', 'fde/model.py', 'fde/turn_trace.py', 'research/topology.py', 'research/topology.js',
@@ -82,8 +82,7 @@ def runtime_inputs(role):
             installed = json.loads(source(folder + '/package.json').read_text(encoding='utf-8'))
             if installed['version'] != lock[folder]['version']:
                 raise ValueError('Browser assets do not match the lock file. Run npm ci --ignore-scripts.')
-        dependencies.update({'agent-framework-core', 'agent-framework-openai', 'mcp', 'httpx-sse', 'python-dotenv',
-                             'azure-monitor-opentelemetry-exporter', 'opentelemetry-sdk'})
+        dependencies.update({'agent-framework-core', 'agent-framework-openai', 'mcp', 'httpx-sse', 'python-dotenv'})
     else:
         dependencies.update({'azure-ai-contentunderstanding', 'graphifyy'})
     for name in files:

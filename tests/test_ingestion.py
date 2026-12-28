@@ -2653,26 +2653,12 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.post('/api/jobs')).status_code, 404)
             auth.verify.return_value = self.admin
             self.assertEqual((await client.put('/api/knowledge/limits', json={})).status_code, 404)
-            self.assertEqual((await client.get('/api/knowledge/test.pdf')).status_code, 403)
-            with patch.dict(self.state['policy'], personal_sources=False):
-                auth.verify.return_value = self.member
-                self.assertEqual((await client.get('/api/knowledge/test.pdf')).status_code, 403)
-                auth.verify.return_value = self.manager
-                with patch.dict(self.catalog.groups, clear=True):
-                    self.assertEqual((await client.get('/api/knowledge/test.pdf')).status_code, 403)
-                shared = (await client.get('/api/knowledge/test.pdf')).raise_for_status()
-                self.assertEqual(shared.headers['content-type'], 'application/pdf')
-                self.assertIn('no-store', shared.headers['cache-control'])
-                self.assertFalse(self.state['sources'] or self.copies or self.queue)
+            self.assertEqual((await client.get('/api/knowledge/test.pdf')).status_code, 404)
             auth.verify.return_value = self.member
-            response = (await client.get('/api/knowledge/test.pdf')).raise_for_status()
-            self.assertIn('no-store', response.headers['cache-control'])
-            data = response.content
+            data = enterprise.sample_pdf(verification=True)
             first, second = pypdf.PdfReader(io.BytesIO(data), strict=True).pages
             marker, = re.findall(r'FDE-[0-9A-F]{10}', second.extract_text())
             self.assertNotIn(marker, first.extract_text())
-            self.assertNotIn(marker.encode(), (await client.get('/api/knowledge/test.pdf')).raise_for_status().content)
-            self.assertFalse(self.state['sources'] or self.copies or self.queue)
             model.generate.return_value = dialogue.GroundedAnswer(claims=[
                 dialogue.Claim(text='Verification code: '+marker, citation=2, quote=marker)]), 8
             root = '/api/knowledge/sources'
@@ -2848,7 +2834,7 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         app = enterprise.workspace_routes(auth, library, chat, None, azure=True)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://api.example',
                                      headers={'X-FDE':'workspace'}) as client:
-            data = (await client.get('/api/knowledge/test.pdf', headers=publisher)).raise_for_status().content
+            data = enterprise.sample_pdf(verification=True)
             marker, = re.findall(r'FDE-[0-9A-F]{10}', data.decode('latin1'))
             model.generate.return_value = dialogue.GroundedAnswer(claims=[
                 dialogue.Claim(text='Verification code: '+marker, citation=2, quote=marker)]), 8

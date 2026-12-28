@@ -107,9 +107,11 @@ class TurnTrace:
 def turn_recorder(stack, *, text=True):
     from functools import partial
     from azure.monitor.opentelemetry.exporter import AzureMonitorTraceExporter
+    from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-    exporter = AzureMonitorTraceExporter(disable_offline_storage=True)
+    provider = TracerProvider(resource=RESOURCE, shutdown_on_exit=False)
+    exporter = AzureMonitorTraceExporter(tracer_provider=provider, disable_offline_storage=True)
     processor = BatchSpanProcessor(exporter, schedule_delay_millis=1000)
     stack.callback(processor.shutdown)
     return partial(TurnTrace, processor, text=text)

@@ -1314,8 +1314,13 @@ def register(app, chat):
                 chat.drop(turn)
 
     @app.get('/api/chat/turns/{key}')
-    async def status(key: UUID4, saved_chat: UUID4 | None = Query(default=None, alias='chat')):
-        return await chat.read(require_action('ask'), key.hex, chat=saved_chat.hex if saved_chat else None)
+    async def status(key: UUID4, saved_chat: UUID4 | None = Query(default=None, alias='chat'),
+                     x_fde_retry: str | None = Header(default=None, pattern=r'^(network|timeout|signin|error-\d{3})-\d{1,4}$')):
+        user = require_action('ask')
+        if x_fde_retry:
+            reason, attempts = x_fde_retry.rsplit('-', 1)
+            logging.getLogger('fde.publication').warning('chat stage=progress status=reconnected reason=%s attempts=%s', reason, attempts)
+        return await chat.read(user, key.hex, chat=saved_chat.hex if saved_chat else None)
 
     if chat.history:
         @app.get('/api/chat/history')

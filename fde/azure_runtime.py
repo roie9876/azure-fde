@@ -300,7 +300,11 @@ def create_gateway():
         async with background(stack, 'gateway', *operations):
             yield
 
-    return enterprise.workspace_routes(auth, library, chat, lifespan, azure=True, proxy_peer=app_service_peer())
+    app = enterprise.workspace_routes(auth, library, chat, lifespan, azure=True, proxy_peer=app_service_peer())
+    if os.getenv('APPLICATIONINSIGHTS_CONNECTION_STRING'):
+        from . import telemetry
+        telemetry.start(stack, 'gateway', events, app)
+    return app
 
 
 def create_worker():
@@ -343,6 +347,9 @@ def create_worker():
             yield
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    if os.getenv('APPLICATIONINSIGHTS_CONNECTION_STRING'):
+        from . import telemetry
+        telemetry.start(stack, 'worker', events)
 
     @app.get('/healthz')
     def health():

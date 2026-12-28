@@ -1008,8 +1008,6 @@ const picked=new Map();
 let manifest=[], syncReview=null;
 let client, account, scopes, catalog, policy, previewUploads, selected, step, dirty=false, busy=false, refreshTimer, noticeTimer;
 let chatTab=null, tabCanAsk=false;
-let verificationFile=null, verificationSource=null;
-const downloadedSamples=new WeakSet();
 
 class FolderProblem extends Error {}
 
@@ -1084,7 +1082,6 @@ function clearAccess(signingOut=false) {
   processingAccess(false);
   catalog=policy=previewUploads=null;
   tabCanAsk=false;
-  verificationFile=verificationSource=null;
 }
 
 class MicrosoftProblem extends Error {
@@ -1133,7 +1130,7 @@ async function authenticated(path,options={},forceRefresh=false) {
     throw error;
   }
   if(tab!==chatTab&&!cleanup)throw 401;
-  if(response.status===401&&!preview&&!forceRefresh&&path==='/api/session'&&(options.method??'GET')==='GET')
+  if(response.status===401&&!preview&&!forceRefresh&&!cleanup&&(path.startsWith(turnPath)||path==='/api/session'&&(options.method??'GET')==='GET'))
     return authenticated(path,options,true);
   if(azure&&[429,503].includes(response.status)&&(transfer||path.endsWith('/sync')||path.endsWith('/publish')))
     throw new FolderProblem('Processing unavailable. Refresh the source status before trying again.');
@@ -1880,15 +1877,7 @@ async function loadCatalog() {
   const canUpload=Boolean(catalog.providers.folder?.audiences.length);
   if(preview&&canUpload&&!previewUploads)previewUploads=await api('/api/preview/uploads');
   element('ask-upload').hidden=element('local-upload').hidden=!canUpload;
-  element('pdf-actions').hidden=!(azure||preview)||!canUpload;
-  if(azure) {
-    const sharedOnly=canUpload&&!catalog.providers.folder.audiences.includes('personal');
-    element('sample-pdf').replaceChildren(glyph('file-text'),sharedOnly?'Test shared PDF':'Test with PDF');
-    element('download-pdf').title='Download test PDF';
-    element('download-pdf').setAttribute('aria-label','Download test PDF');
-    element('examples').hidden=element('pdf-actions').hidden;
-    if(element('pdf-actions').hidden)verificationFile=verificationSource=null;
-  }
+  element('pdf-actions').hidden=!preview||!canUpload;
   element('ask-upload-note').textContent=uploadNote();
   element('knowledge-note').textContent=azure||canUpload&&preview?uploadNote():'Offline workspace. Synthetic files only.';
   element('add-source').hidden=!canAdd;
@@ -2467,7 +2456,10 @@ function renderChoice(item) {
         element('source-preview').replaceChildren(detail);
         if(azure)element('source-preview').append(graphChecks(item,checkbox));
         detail.querySelector('summary').focus();
-      } catch { if(sequence===epoch)chatUnavailable(); }
+      } catch(error) {
+        if(sequence!==epoch)return;
+        if(temporary(error))message('Could not load the preview. Please retry.',true);else chatUnavailable(error);
+      }
     };
     heading.append(inspect);
   }
@@ -2552,7 +2544,6 @@ function download(blob,name) {
   link.href=URL.createObjectURL(blob);
   link.download=name;
   link.click();
-  if(blob===verificationFile)downloadedSamples.add(blob);
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
 
@@ -2614,7 +2605,10 @@ function citation(item,index,readonly=false) {
         const result=await authenticated(`${sourcePath}/${item.source}/original/${item.position}?revision=${item.revision}`);
         const blob=await result.blob();
         if(sequence===epoch)download(blob,item.path.split('/').at(-1));
-      } catch { if(sequence===epoch)chatUnavailable(); }
+      } catch(error) {
+        if(sequence!==epoch)return;
+        if(temporary(error))chatStatus('Could not download the original. Please retry.',true);else chatUnavailable(error);
+      }
     };
     actions.append(button);
     details.append(actions);
@@ -2965,7 +2959,7 @@ function answerActions(article,turn,readonly) {
         setTimeout(()=>button.replaceChildren(glyph(icon),label),1500);
       } catch(error) {
         if(sequence!==epoch)return;
-        if(typeof error==='number')chatUnavailable();else chatStatus('Could not prepare the answer. Please retry.',true);
+        if(!temporary(error))chatUnavailable(error);else chatStatus('Could not prepare the answer. Please retry.',true);
       } finally {button.disabled=false;}
     };
     actions.append(button);
@@ -3088,20 +3082,46 @@ function renderTurn(turn,target='turns') {
   element(target).append(article);
 }
 
-function chatUnavailable() {
+const temporary=error=>!Number.isInteger(error)||error===408||error===429||error>=500;
+
+function chatUnavailable(error) {
   if(picker.open)picker.close();
   const chat=chats.get(turns[0]);
   if(chat)forgetChat(chat);
   resetChat(true);
   showView(false);
-  message('Conversation unavailable. Refresh access and sources.',true);
+  message([401,403].includes(error)?accessMessage(error):'Conversation unavailable. Refresh access and sources.',true);
 }
 
-async function readTurn(sequence) {
-  if(sequence!==epoch||!active)return;
+async function questionLost(error) {
+  if(error!==404)return chatUnavailable(error);
+  active=null;
   try {
-    const turn=await api(`${turnPath}/${active}`);
+    await loadOptions();
+    if(!element('chat-status').textContent)
+      chatStatus('This question stopped before its answer was ready, usually because the workspace restarted. Send it again.',true);
+  } catch(problem) { chatUnavailable(problem); }
+}
+
+function reconnect(sequence,error,failures) {
+  const [code,reason]=error instanceof MicrosoftProblem?['signin','Microsoft sign-in']:Number.isInteger(error)?[`error-${error}`,`error ${error}`]:
+    error?.name==='TimeoutError'?['timeout','no response']:['network','network'];
+  if(failures)chatStatus(`Connection interrupted (${reason}). Reconnecting. Your question has not been canceled.`,true);
+  timer=setTimeout(()=>readTurn(sequence,failures+1,code),Math.min(1000*2**failures,10000));
+}
+
+async function readTurn(sequence,failures=0,cause='') {
+  if(sequence!==epoch||!active)return;
+  let turn, history;
+  try {
+    turn=await api(`${turnPath}/${active}`,failures?{headers:{'X-FDE-Retry':`${cause}-${failures}`}}:{});
+    if(!['queued','searching','paused'].includes(turn.status))history=await Promise.all(turns.map(id=>api(turnUrl(id))));
+  } catch(error) {
     if(sequence!==epoch)return;
+    return temporary(error)?reconnect(sequence,error,failures):questionLost(error);
+  }
+  if(sequence!==epoch)return;
+  try {
     if(['queued','searching'].includes(turn.status)) {
       showProgress(turn.progress);
       chatStatus('');
@@ -3113,8 +3133,6 @@ async function readTurn(sequence) {
       chatStatus('Paused');
       return;
     }
-    const history=await Promise.all(turns.map(id=>api(turnUrl(id))));
-    if(sequence!==epoch)return;
     element('turns').replaceChildren();
     history.forEach(item=>renderTurn(item));
     renderTurn(turn);
@@ -3173,7 +3191,9 @@ element('composer').onsubmit=async event=>{
     if(error===409)chatStatus('The workspace changed. Refresh before submitting a new question.',true);
     else if(error===422)chatStatus(deep&&/https?:\/\//i.test(question)?'Include a question and up to three public HTTPS article links. Remove query strings, identifiers and credentials.':
       deep&&!privateDraft?'Use a public Azure question without identifiers or credentials.':'Check the question, selected sources, tags and calculation.',true);
-    else chatUnavailable();
+    else if(temporary(error))chatStatus(error===429?'The workspace is busy. Wait a moment and send the question again.':
+      'The question could not be sent. Check your connection and send it again.',true);
+    else await questionLost(error);
   } finally {
     resizeComposer();
     element('selection').disabled=Boolean(active);
@@ -3189,7 +3209,12 @@ async function controlTurn(action) {
       controls(action==='pause'?'paused':'searching');
       await readTurn(sequence);
     }
-  } catch { if(sequence===epoch)chatUnavailable(); }
+  } catch(error) {
+    if(sequence!==epoch)return;
+    if(!temporary(error)&&error!==409)return questionLost(error);
+    controls('searching');
+    await readTurn(sequence);
+  }
 }
 
 element('pause-turn').onclick=()=>controlTurn('pause');
@@ -3215,7 +3240,10 @@ element('export-answer').onclick=async()=>{
   try {
     const answer=await api(turnUrl(turns.at(-1)));
     if(sequence===epoch)download(new Blob([JSON.stringify(answer,null,2)],{type:'application/json'}),'fde-answer.json');
-  } catch { if(sequence===epoch)chatUnavailable(); }
+  } catch(error) {
+    if(sequence!==epoch)return;
+    if(temporary(error))chatStatus('Could not prepare the answer. Please retry.',true);else chatUnavailable(error);
+  }
 };
 element('topic').onchange=()=>selectionChanged();
 element('graph-mode').onchange=()=>run(async()=>{
@@ -3954,16 +3982,6 @@ function personalUpload() {
   return selected.status==='Draft'&&selected.audience==='personal'&&selected.folder&&picked.size===selected.folder.count;
 }
 
-function sharedSample(source) {
-  return azure&&verificationFile&&verificationSource&&source?.audience==='group'&&source.id===verificationSource.id&&
-    source.folder?.version===verificationSource.version&&source.files?.length===1&&source.files[0].state==='Pending'&&
-    source.files[0].digest===verificationSource.digest;
-}
-
-function needsSampleCopy() {
-  return selected.status==='Draft'&&sharedSample(selected)&&!downloadedSamples.has(verificationFile);
-}
-
 function personalPdf() {
   return (azure||preview)&&selected.audience==='personal'&&selected.files?.length===1&&
     /\.pdf$/i.test(selected.files[0].path)&&(azure||canScan())&&!publicationBlock();
@@ -4022,7 +4040,7 @@ function renderSummary() {
     'I approve removal of the previous Azure snapshot and its search index.':syncReview?
     `I approve copying this synthetic snapshot to Azure${pilotFiles()?'':' for scanning'} and replacing the previous version. Metered charges apply.`:
     'I reviewed the location, audience, data copies, permissions and cost.';
-  element('confirm-field').hidden=element('reviewed').disabled=!review||Boolean(personal)||Boolean(needsSampleCopy());
+  element('confirm-field').hidden=element('reviewed').disabled=!review||Boolean(personal);
   element('snapshot').hidden=!folder;
   const upload=personal||selected.status==='Awaiting upload';
   element('copy-files').checked=false;
@@ -4046,8 +4064,7 @@ function renderSummary() {
     const needsText=selected.files?.some(file=>file.reason==='pdf_text_required');
     const failure=azure&&publicationFailure(selected);
     element('folder-note').textContent={
-      Draft:needsSampleCopy()?'Only this PDF matches the draft. A new test PDF has a different verification code.':
-        preview&&selected.files&&!canScan()?'No scanner available. This upload will not appear in Ask.':
+      Draft:preview&&selected.files&&!canScan()?'No scanner available. This upload will not appear in Ask.':
         'Only the file list is saved. No file contents have been uploaded.',
       'Awaiting approval':'No files have been copied. Approval covers this folder version only.',
       'Awaiting upload':'Only pending files matching this approved version will be copied.',
@@ -4122,8 +4139,7 @@ function showStep(next) {
       const note=element('folder-note');
       note.textContent=selected.status==='Processing failed'&&!syncReview?`${note.textContent} ${blocked}`:blocked;
       submit.textContent='Refresh status';
-    } else if(needsSampleCopy())submit.textContent='Download test PDF';
-    else if(syncReview)submit.textContent=syncReview.withdraw?'Withdraw snapshot':'Sync approved files';
+    } else if(syncReview)submit.textContent=syncReview.withdraw?'Withdraw snapshot':'Sync approved files';
     else if(approval)submit.textContent='Approve scope';
     else if(personalUpload()||selected.status==='Awaiting upload')submit.textContent=uploadLabel();
     else if(selected.searchable&&personalPdf())submit.textContent='Ask about PDF';
@@ -4147,9 +4163,7 @@ async function askSource(source) {
   selectionChanged();
   closeSetup();
   showView(true);
-  const verification=verificationSource?.id===source.id&&verificationSource.version===source.folder?.version;
-  element('question').value=verification&&!draft.trim()?'What is the verification code under Backup retention?':draft;
-  if(verification)verificationFile=verificationSource=null;
+  element('question').value=draft;
   element('question').focus();
   chatStatus(`${source.name} is ready.`);
 }
@@ -4177,7 +4191,6 @@ function openSetup(source,askWhenReady=false) {
   if(!setupDialog.open)setupDialog.showModal();
   if(!source)providerChoices();
   else if(source.status==='Draft')fillDraft();
-  if(sharedSample(source)&&['Draft','Awaiting upload'].includes(source.status))picked.set(source.files[0].path,verificationFile);
   showStep(!source?'provider':source.status!=='Draft'?'review':source.scope===localFolder?'local':'location');
   if(processing.includes(source?.status)||azure&&!pilotFiles()&&source?.status==='Quarantined'&&!source.scan_delayed) {
     refreshTimer=setTimeout(()=>run(()=>refreshSource(source,askWhenReady)),azure?5000:1000);
@@ -4191,8 +4204,6 @@ async function saveDraft() {
   selected=await write(`${sourcePath}/${selected.id}`,{revision:selected.revision,name:element('source-name').value.trim(),
     scope:element('location').value||null,audience,group_id:audience==='group'?element('group').value||null:null,
     refresh:element('schedule').value,...folder},'PUT');
-  if(azure&&verificationFile&&audience==='group'&&selected.files?.length===1&&picked.get(selected.files[0].path)===verificationFile)
-    verificationSource={id:selected.id,version:selected.folder.version,digest:selected.files[0].digest};
   dirty=false;
   await loadCatalog();
 }
@@ -4247,8 +4258,6 @@ async function processFolder(upload) {
       selected=await write(`${sourcePath}/${selected.id}/submit`,{revision:selected.revision,reviewed:true});
       if(selected.status!=='Awaiting upload')throw 409;
     }
-    if(azure&&askWhenReady&&verificationFile&&files.length===1&&picked.get(files[0].path)===verificationFile)
-      verificationSource={id:selected.id,version:selected.folder.version};
   }
   const progress=element('progress');
   progress.max=files.length;
@@ -4263,7 +4272,6 @@ async function processFolder(upload) {
         selected=phase==='Uploading'?await api(`${path}?revision=${selected.revision}`,{method:'PUT',
           headers:{'Content-Type':'application/octet-stream'},body:picked.get(entry.path)}):
           await write(path+'/scan',{revision:selected.revision});
-        if(azure&&selected.audience==='group'&&verificationSource?.id===selected.id)verificationFile=verificationSource=null;
         renderFiles(selected.files);
         progress.value++;
       }
@@ -4384,16 +4392,11 @@ function setLocalFiles(files) {
   renderFiles(manifest,true);
 }
 for(const id of ['sample-pdf','download-pdf'])element(id).onclick=()=>run(async()=>{
-  if((!preview&&!azure)||active||element('pdf-actions').hidden)return;
+  if(!preview||active||element('pdf-actions').hidden)return;
   const sequence=epoch;
-  let file=verificationFile;
-  if(!file) {
-    const response=await authenticated(azure?'/api/knowledge/test.pdf':'/api/preview/sample.pdf');
-    const name=azure?`Atlas verification ${crypto.randomUUID().slice(0,8)}.pdf`:'Atlas operations.pdf';
-    file=new File([await response.arrayBuffer()],name,{type:'application/pdf'});
-    if(sequence!==epoch)return;
-    if(azure)verificationFile=file;
-  }
+  const response=await authenticated('/api/preview/sample.pdf');
+  const file=new File([await response.arrayBuffer()],'Atlas operations.pdf',{type:'application/pdf'});
+  if(sequence!==epoch)return;
   if(id==='sample-pdf')setLocalFiles([file]);
   else {download(file,file.name);message('');}
 });
@@ -4434,7 +4437,6 @@ element('disconnect').onclick=()=>{
 };
 element('save-draft').onclick=()=>run(async()=>{
   await saveDraft();
-  if(needsSampleCopy())return showStep('review');
   closeSetup();
   message('Draft saved.');
 });
@@ -4469,9 +4471,6 @@ setup.onsubmit=event=>{
       showStep('audience');
     } else if(step==='audience'||step==='local') {
       await saveDraft();
-      showStep('review');
-    } else if(needsSampleCopy()) {
-      download(verificationFile,verificationFile.name);
       showStep('review');
     } else if(blockedAction()) {
       await loadCatalog();

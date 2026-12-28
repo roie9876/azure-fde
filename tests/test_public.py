@@ -68,7 +68,18 @@ class Installer(unittest.IsolatedAsyncioTestCase):
         recorded = [site for site in sites if "'FDE_TRACE_ENTERPRISE_TURNS', if(equals(parameters('recordConversations'), 'Yes'), '1', '0')" in site]
         self.assertEqual(len(recorded), 1)
         self.assertIn("'gateway'", recorded[0])
-        self.assertIn('APPLICATIONINSIGHTS_CONNECTION_STRING', recorded[0])
+
+    def test_both_web_apps_report_to_application_insights(self):
+        sites = [item for item in resources(self.template) if item['type'] == 'Microsoft.Web/sites']
+        self.assertEqual(len(sites), 2)
+        for site in sites:
+            settings = site['properties']['siteConfig']
+            self.assertIn("'APPLICATIONINSIGHTS_CONNECTION_STRING', reference('monitor').ConnectionString", settings)
+            self.assertIn("'ApplicationInsightsAgent_EXTENSION_VERSION', '~3'", settings)
+            self.assertEqual(site['tags'], "[variables('siteTags')]")
+        self.assertIn('hidden-link: /app-insights-resource-id', self.template['variables']['siteTags'])
+        for role in ('gateway', 'worker'):
+            self.assertIn('fde/telemetry.py', build.runtime_inputs(role)['files'])
 
     def test_saved_chats_are_readable_only_by_the_website(self):
         self.assertEqual(self.template['parameters']['chatHistoryDays']['defaultValue'], 90)
