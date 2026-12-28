@@ -19,11 +19,11 @@ RESEARCH_PHASES = {
     'evidence': 'Checking service constraints', 'decisions': 'Working through dependencies',
     'audit': 'Reviewing the design', 'synthesis': 'Preparing the design report',
     'diagram': 'Checking the architecture diagram', 'start_design': 'Expanding the design review',
-    'tools': 'Consulting sources', 'validation': 'Checking the answer', 'search_docs': 'Finding Microsoft Learn guides',
-    'read_doc': 'Reading Microsoft Learn', 'writing': 'Writing the response', 'throttled': 'Waiting for model capacity',
+    'tools': 'Consulting sources', 'validation': 'Checking the answer', 'search_docs': 'Finding official documentation',
+    'read_doc': 'Reading official documentation', 'writing': 'Writing the response', 'throttled': 'Waiting for model capacity',
     'list_skills': 'Selecting guidance', 'consult_learn': 'Consulting Microsoft Learn',
     'read_official': 'Reading sources', 'search_official': 'Finding sources', 'find_meters': 'Finding price meters',
-    'retail_price': 'Checking prices', 'review_design': 'Validating the answer', 'reviewer': 'Reviewing the evidence',
+    'retail_price': 'Checking prices', 'vendor_prices': 'Checking prices', 'review_design': 'Validating the answer', 'reviewer': 'Reviewing the evidence',
 }
 
 
@@ -35,10 +35,49 @@ class SourceError(Exception):
     pass
 
 
+CREDENTIAL = re.compile(
+    r"-----BEGIN [A-Z ]{0,40}-----.*?(?:-----END [A-Z ]{0,40}-----|\Z)"
+    r"|\bbearer\s+(?=[\w.~+/-]*\d)[\w.~+/-]{16,}=*"
+    r"|\b(?P<name>password|pwd|api[_-]?key|account[_-]?key|shared[_-]?access[_-]?key|(?:access|client)[_-]?(?:token|secret)|token|secret|sig)"
+    r"(?:=(?![=\s<{$\[])|\s*[:=]\s*[\"'`]?(?=[^\s\"'`|]*\d)(?=[^\s\"'`|]*[a-z])(?=[^\s\"'`|]{8}))[^\s\"'`|]+", re.I | re.S)
+
+
+def redact_credentials(text):
+    """Remove only values that look like real credentials. Ordinary wording about tokens and secrets stays."""
+    return CREDENTIAL.sub(lambda match: f"{match['name']}=[redacted]" if match['name'] else '[redacted]', text)
+
+
+def shareable(text):
+    """Drop just the sentences that must not be sent on, instead of the whole text."""
+    kept = []
+    for line in text.split('\n'):
+        try:
+            public_question(line)
+        except SourceError:
+            parts = []
+            for part in re.split(r'(?<=[.!?;|])\s+', line):
+                try:
+                    public_question(part)
+                except SourceError:
+                    continue
+                parts.append(part)
+            line = ' '.join(parts)
+        kept.append(line)
+    text = '\n'.join(kept)
+    try:
+        public_question(text)
+    except SourceError:
+        return ''
+    return text
+
+
 def public_question(question):
     question = re.sub(r'(?i)(?<![^\s(\[{"*`])(?:Database|OracleDB)@Azure'
                       r'(?=$|[\s)\]}"*`,;:!?]|\.(?!\S))',
                       lambda match: match.group().replace("@", " "), question)
-    if re.search(r"(?i)(?:\S+@\S+|https?://|\b(?:password|api[_-]?key|token|secret)\s*[:=]|\bbearer\s+\S+|"
-                 r"-----BEGIN |\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b)", question):
+    if CREDENTIAL.search(question) or re.search(
+            r"(?im)(?:\S+@\S+|https?://|\b(?:password|api[_-]?key|token|secret)\s*(?:=|:[ \t]*\S+[ \t]*$)|"
+            r"\bbearer\s+(?!(?:tokens?|auth\w*|access|assertions?|headers?|schemes?|credentials?|grants?|formats?|and|or|is|in|for|with|from|to)\b)\S+|"
+            r"\bbearer\s+tokens?\s+(?=\S*\d)\S{16,}|"
+            r"-----BEGIN |\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b)", question):
         raise SourceError("Remove identifiers, URLs and credentials. Only public or synthetic questions are allowed.")

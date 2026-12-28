@@ -7,7 +7,7 @@ import re
 from contextvars import Context
 from dataclasses import dataclass, field
 from time import monotonic
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import Header, HTTPException, Query
@@ -21,7 +21,8 @@ from .graph_checks import Digest, cited_path
 from .identity import require_action
 from .ingestion import IngestionError
 from .library import unavailable
-from .runtime import REPORT_MODELS, RESEARCH_PHASES, SCOPE_MESSAGE, SourceError, now, public_question
+from .runtime import REPORT_MODELS, RESEARCH_PHASES, SCOPE_MESSAGE, SourceError, now, public_question, redact_credentials, shareable
+from .vendors import SOURCE, is_source, out_of_scope
 
 
 LEARN = {
@@ -164,6 +165,7 @@ class ResearchRun(Input):
     tokens: int | None = Field(default=None, ge=0)
     timeline: list[ResearchStep] = Field(max_length=512)
     timings: list[ResearchTiming] = Field(max_length=512)
+    skills: list[Annotated[str, Field(pattern='^[a-z][a-z0-9-]{2,63}$')]] = Field(default_factory=list, max_length=24)
 
 
 def research_details(public):
@@ -180,7 +182,7 @@ def research_details(public):
             raise PublicResearchFailed()
         details['views'] = [topology.Topology.model_validate(view).public_view() for view in views]
         kinds = {node['kind'] for view in details['views'] for node in view['nodes']}
-        details['diagram_icons'] = {kind: topology.ICONS[kind] for kind in kinds if kind in topology.ICONS}
+        details['diagram_icons'] = {kind: icon for kind, icon in {**topology.ICONS, **topology.AWS_SHAPES}.items() if kind in kinds}
     return details
 
 
@@ -199,7 +201,7 @@ def research_evidence(result, *, allow_quick=False):
     if len(report) > limit:
         raise PublicResearchFailed('research_report_too_large')
     if allow_quick and result.get('depth') == 'quick' and not passages and len(report) <= 2400:
-        if re.search(r'\b(?:MS|EXT)\d+\b|https?://', report, re.I):
+        if re.search(rf'\b(?:{SOURCE}|EXT)\d+\b|https?://', report, re.I):
             raise PublicResearchFailed()
         return report, []
     if not passages or 'depth' in result:
@@ -208,13 +210,13 @@ def research_evidence(result, *, allow_quick=False):
     refs = set()
     for item in passages:
         ref = item['ref']
-        if (not re.fullmatch(r'MS\d+:P\d+', ref) or ref in refs or not documentation.is_guide_url(item['url'])
+        if (ref in refs or not is_source(ref, item['url'])
                 or not item['title'].strip() or not item['quote'].strip()):
             raise PublicResearchFailed()
         refs.add(ref)
         citations.append(dict(source='learn', kind='guidance', name=item['title'], url=item['url'],
                               text=item['quote'], location=ref, generated=False, updated=now()))
-    if refs != set(re.findall(r'\b(?:MS|EXT)\d+(?::P\d+)?\b', report)):
+    if refs != set(re.findall(rf'\b(?:{SOURCE}|EXT)\d+(?::P\d+)?\b', report)):
         raise PublicResearchFailed('research_reference_mismatch')
     return report, citations
 
@@ -238,17 +240,18 @@ class ReportRejected(UnverifiedCitation):
 def report_references(text, sources, selected):
     if not text.strip() or len(text) > 64000:
         raise ReportRejected('invalid_length')
-    if re.search(r'(?i)data:image/|\b(?:password|api[_-]?key|token|secret)\s*[:=]|\bbearer\s+\S+|-----BEGIN ', text):
+    text = redact_credentials(text)
+    if re.search(r'(?i)data:image/', text):
         raise ReportRejected('unsafe_output')
     if re.search(r'(?i)https?://', text):
         raise ReportRejected('unexpected_url')
-    label = r'(?:MS\d+:P|LIB|WEB)\d+'
+    label = rf'(?:(?:{SOURCE}|EXT)\d+:P|LIB|WEB)\d+'
     group = rf'\[\s*{label}(?:\s*[,;]\s*{label})*\s*\]'
     text = re.sub(group, lambda match: ' '.join(f'[{ref}]' for ref in re.findall(label, match[0])), text)
     text = re.sub(rf'(\[{label}\])(?=\[{label}\])', r'\1 ', text)
     refs = list(dict.fromkeys(re.findall(rf'\[({label})\]', text)))
     other = re.sub(rf'\[{label}\]', '', text)
-    if re.search(r'\b(?:MS|LIB|EXT|WEB)\d+(?::P\d+)?\b|\[\d+\]', other):
+    if re.search(rf'\b(?:{SOURCE}|LIB|EXT|WEB)\d+(?::P\d+)?\b|\[\d+\]', other):
         raise ReportRejected('citation_format')
     if not set(refs) <= sources.keys():
         raise ReportRejected('unknown_reference')
@@ -350,12 +353,8 @@ def earlier_public(turn):
     if turn.sources != {'learn': 0} or turn.status != 'answered' or turn.result.get('retrieval') == 'out_of_scope':
         return turn.earlier
     question = split_articles(turn.question)[0]
-    answer = '' if turn.articles else re.sub(r'\s*\[(?:MS|EXT)\d+(?::P\d+)?\]', '', turn.result.get('report') or '')[:8000]
-    try:
-        public_question(answer)
-    except SourceError:
-        answer = ''
-    return (*turn.earlier, dict(question=question, answer=answer))[-3:]
+    answer = '' if turn.articles else re.sub(rf'\s*\[(?:{SOURCE}|EXT)\d+(?::P\d+)?\]', '', turn.result.get('report') or '')[:8000]
+    return (*turn.earlier, dict(question=question, answer=shareable(answer)))[-3:]
 
 
 def learn_evidence(topic, question, item):
@@ -374,10 +373,11 @@ def learn_evidence(topic, question, item):
 
 class Dialogue:
     def __init__(self, library, *, learn=offline_learn, model=None, collections=None, research=None, image_reader=None, recorder=None,
-                 record_text=True, history=None):
+                 record_text=True, history=None, skills=None):
         self.library = library
         self.recorder = recorder
         self.trace_notice = TRACE_NOTICE if recorder and record_text else None
+        self.skills = skills
         self.history = history
         self.history_notice = saved_chats.NOTICE if history else None
         self.image_reader = image_reader
@@ -589,7 +589,8 @@ class Dialogue:
         def save():
             private = {key: revision for key, revision in turn.sources.items() if key != 'learn'}
             names = {item['id']: item['name'] for item in self.library.choices(user, selection=private)} if private else {}
-            turn.labels = {key: 'Microsoft Learn' if key == 'learn' else names.get(key, 'Library') for key in turn.sources}
+            official = 'Official documentation' if self.skills else 'Microsoft Learn'
+            turn.labels = {key: official if key == 'learn' else names.get(key, 'Library') for key in turn.sources}
             record = dict(id=turn.id, question=turn.question, sources=turn.sources, topic=turn.topic,
                           graph=turn.graph.model_dump() if turn.graph else None, deep_research=turn.deep_research,
                           public_research_question=turn.public_research_question, articles=list(turn.articles),
@@ -649,7 +650,7 @@ class Dialogue:
                 if articles:
                     if not re.search(r'\w', brief):
                         raise HTTPException(422, 'Include a question with the links.')
-                    brief += '\nResearch this question independently using Microsoft Learn and cite relevant passages.'
+                    brief += '\nResearch this question independently using official vendor documentation and cite relevant passages.'
             request = request.model_copy(update=dict(deep_research=True, public_research_question=brief))
         if graph and request.calculation:
             raise HTTPException(422, 'Choose either graph retrieval or a table calculation.')
@@ -665,7 +666,7 @@ class Dialogue:
                 try:
                     public_question(public)
                 except SourceError:
-                    raise HTTPException(422, 'Use only a public Azure question.') from None
+                    raise HTTPException(422, 'Use only public product terms, without private names, links or credentials.') from None
         elif public is not None or ('learn' in sources and topic not in self.guides) or ('learn' not in sources and topic is not None):
             raise HTTPException(422, 'Select an approved Learn topic only when Learn is selected.')
         if request.calculation and (request.calculation.source not in sources or request.calculation.source == 'learn'):
@@ -1014,11 +1015,15 @@ class Dialogue:
                 options = {'traceparent': trace.traceparent} if trace else {}
                 if turn.earlier:
                     options['earlier'] = turn.earlier
+                if self.skills and (changes := await asyncio.to_thread(self.skills.in_use)):
+                    options['skills'] = changes
+                if self.skills:
+                    options['vendors'] = await asyncio.to_thread(self.skills.vendors)
                 failure = 'research_invocation_failed'
                 public = await asyncio.create_task(self.research(brief, progress=progress, **options), context=Context())
                 failure = 'research_evidence_invalid'
                 if public.get('out_of_scope') is True:
-                    return SCOPE_MESSAGE, [], True
+                    return out_of_scope(options['vendors']) if self.skills else SCOPE_MESSAGE, [], True
                 report, passages = research_evidence(public, allow_quick=public_only)
                 synthesis['research'] = 'completed'
                 failure = 'research_details_invalid'
@@ -1061,7 +1066,7 @@ class Dialogue:
                     if turn.task is not attempt:
                         return
                     if not passages:
-                        turn.result = dict(result, report=SCOPE_MESSAGE if rejected else report,
+                        turn.result = dict(result, report=report,
                                            retrieval='out_of_scope' if rejected else 'quick', cited=[], claims=[], unmatched=[])
                         turn.status = 'answered'
                         return

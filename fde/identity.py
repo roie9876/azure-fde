@@ -163,7 +163,7 @@ class EnterpriseEntra(Entra):
 def permissions(user, *, personal_sources=False):
     actions = set()
     if EnterpriseEntra.ADMIN in user.roles:
-        actions.update(("configure_connectors", "compare_topics", "review_chats"))
+        actions.update(("configure_connectors", "compare_topics", "review_chats", "manage_skills"))
     if EnterpriseEntra.MANAGER in user.roles:
         actions.add("publish_shared")
     if EnterpriseEntra.USER in user.roles:

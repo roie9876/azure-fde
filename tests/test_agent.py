@@ -130,7 +130,7 @@ class ResearchAgent(unittest.IsolatedAsyncioTestCase):
                 report, citations = research_evidence(result)
                 self.assertEqual(report, 'Backup [MS1:P1]')
                 self.assertEqual(citations[0]['text'], passage['quote'])
-                self.assertEqual(run.await_args.args[0], dict(question=question, public_metered=True, include_topology=True))
+                self.assertEqual(run.await_args.args[0], dict(question=question, public_metered=True, include_topology=True, vendors=['azure']))
                 self.assertTrue(run.await_args.kwargs['design'])
                 graph = dict(title='Connectivity', nodes=[dict(id='app', label='App'), dict(id='aks', label='AKS', kind='aks')],
                              edges=[dict(source='app', target='aks', label='HTTPS')])

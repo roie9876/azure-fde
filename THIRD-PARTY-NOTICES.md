@@ -24,6 +24,27 @@ products distributed through the Atlassian marketplace or plugin ecosystem witho
 explicit written permission. This restriction does not apply to end-user diagram
 output. The draw.io application itself is not bundled.
 
+Shapes for AWS services in a downloaded draw.io file use the names of shapes built
+into draw.io. No AWS, Google Cloud, Oracle, GitHub or Anthropic artwork is bundled.
+
+## Research guides
+
+`fde/vendor_skills.json` contains research guides adapted from official public
+repositories. Commands and tool instructions were removed and the text was shortened.
+Each guide records its source file and commit.
+
+| Source | License |
+| --- | --- |
+| [microsoft/azure-skills](https://github.com/microsoft/azure-skills) | MIT |
+| [aws/agent-toolkit-for-aws](https://github.com/aws/agent-toolkit-for-aws) | Apache License 2.0 |
+| [google/skills](https://github.com/google/skills) | Apache License 2.0 |
+| [oracle/skills](https://github.com/oracle/skills) | Universal Permissive License 1.0 |
+| [anthropics/skills](https://github.com/anthropics/skills), `claude-api` only | Apache License 2.0 |
+
+The full license and notice texts are in `fde/vendor_licenses.txt` and are included in the
+packages. AWS, Google Cloud, Oracle, GitHub and Anthropic are trademarks of their
+owners, who do not endorse this project.
+
 ## Browser libraries
 
 The website package contains the following unmodified browser libraries and

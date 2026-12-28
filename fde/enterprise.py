@@ -15,7 +15,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import Field, UUID4
 
-from . import dialogue, ingestion
+from . import dialogue, ingestion, skill_store
 from .azure_catalog import ScanCheck
 from .external import MAX_REPO_FILES, DismissLocation, LocationLookup, LocationRequest, PersonalRepository, RegisterLocation, SiteLookup
 from .gateway import Input, browser_app
@@ -92,7 +92,7 @@ def create_app(database=None, *, scan=None, analyzer=None, index=None, group_ids
     return _gateway(auth, database, scan=scan, analyzer=analyzer, index=index, group_ids=group_ids, learn=learn, model=model)
 
 
-def _gateway(auth, database, *, scan, group_ids, analyzer=None, index=None, learn=dialogue.offline_learn, model=None, history=None):
+def _gateway(auth, database, *, scan, group_ids, analyzer=None, index=None, learn=dialogue.offline_learn, model=None, history=None, skills=None):
     from .jobs import Jobs, Workers
 
     if (os.getenv("FDE_RUN_LIVE") != "0" or os.getenv("FDE_PILOT_LIVE", "0") != "0"
@@ -103,7 +103,7 @@ def _gateway(auth, database, *, scan, group_ids, analyzer=None, index=None, lear
     workers = Workers(jobs, rehearsal)
     catalog = SourceCatalog(jobs.path.with_suffix(".knowledge.db"), auth.tenant, auth.audience, group_ids=group_ids)
     library = Library(catalog, analyzer=analyzer, index=index)
-    chat = dialogue.Dialogue(library, learn=learn, model=model, history=history)
+    chat = dialogue.Dialogue(library, learn=learn, model=model, history=history, skills=skills)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -132,6 +132,8 @@ def workspace_routes(auth, library, chat, lifespan, *, scan=None, analyzer=None,
     app.state.library = library
     app.state.chat = chat
     dialogue.register(app, chat)
+    if chat.skills:
+        skill_store.register(app, chat.skills)
 
     @app.middleware("http")
     async def secure_request(request: Request, call_next):
@@ -180,7 +182,7 @@ def workspace_routes(auth, library, chat, lifespan, *, scan=None, analyzer=None,
         with catalog.transaction() as connection:
             policy = catalog.policy(connection)
         result = dict(roles=sorted(user.roles), permissions=sorted(permissions(user, personal_sources=policy.personal_sources)), offline=not azure)
-        return dict(result, chat_history=True) if chat.history else result
+        return dict(result, **({'chat_history': True} if chat.history else {}), **({'skills': True} if chat.skills else {}))
 
     @app.get("/api/knowledge/policy")
     def connector_policy():

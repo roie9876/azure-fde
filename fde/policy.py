@@ -11,6 +11,7 @@ from typing import NamedTuple
 import yaml
 
 from .runtime import SourceError
+from .skills import bundled
 
 
 SKILL_FILE = Path(__file__).with_name("research_skills.json")
@@ -18,7 +19,7 @@ SKILL_PACK = SKILL_FILE.parents[1] / ".fde" / "reviewed-skills"
 
 
 def skill_catalog():
-    catalog = json.loads(SKILL_FILE.read_text(encoding="utf-8"))
+    catalog = bundled(official=False)
     if os.getenv("FDE_MANAGED_IDENTITY") == "1" or not os.getenv("FDE_AZURE_SKILL_PINS"):
         return catalog
     try:

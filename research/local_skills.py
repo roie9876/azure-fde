@@ -6,26 +6,14 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from pydantic import BaseModel, Field, TypeAdapter, model_validator
+from pydantic import BaseModel, Field, TypeAdapter
 
 from fde import policy
-from fde.runtime import SourceError, public_question
+from fde.runtime import SourceError
+from fde.skills import SkillText as Content, bundled
 
 
 OVERRIDES = Path(__file__).resolve().parents[1] / '.fde' / 'skill-edits.json'
-
-
-class Content(BaseModel, extra='forbid', strict=True, str_strip_whitespace=True):
-    description: str = Field(min_length=1, max_length=1024)
-    instructions: str = Field(min_length=1, max_length=8000)
-
-    @model_validator(mode='after')
-    def check_public(self):
-        for text in (self.description, self.instructions):
-            public_question(text)
-            if any(ord(char) < 32 and char not in '\n\r\t' for char in text):
-                raise ValueError('Invalid control characters.')
-        return self
 
 
 class Change(BaseModel, extra='forbid', strict=True):
@@ -51,13 +39,19 @@ def catalog(edits=None):
         return {}
     if edits is None:
         edits = overrides()
+    guides = {**bundled(), **policy.skill_catalog()}
     result = {}
-    for name, guide in policy.skill_catalog().items():
+    for name, guide in guides.items():
         editable = isinstance(guide['version'], int)
         custom = editable and name in edits
-        content = edits[name].model_dump() if custom else {}
+        if custom and edits[name] is None:
+            continue
+        content = edits[name].model_dump(include=edits[name].model_fields_set) if custom else {}
         revision = hashlib.sha256(json.dumps([name, guide, content], sort_keys=True).encode()).hexdigest()
         result[name] = dict(guide, **content, editable=editable, custom=custom, revision=revision)
+    for name in edits.keys() - guides.keys():
+        if edits[name]:
+            result[name] = dict(edits[name].model_dump(), version=1, editable=True, custom=True)
     return result
 
 

@@ -24,9 +24,10 @@ ICONS = {
     '48_filled': 'cloud_cube',
 }
 AGENT = '''fde/architecture fde/browser fde/constraints fde/feasibility fde/grounding fde/learn fde/model fde/policy
-    fde/references fde/runtime fde/topics fde/turn_trace fde/version fde/workspace research/agent research/app_service
+    fde/references fde/runtime fde/skills fde/topics fde/turn_trace fde/vendor_prices fde/vendors fde/version fde/workspace research/agent research/app_service
     research/design research/editor_design research/editor_memory research/fde_public research/focused research/local_skills
     research/reader research/runner research/solo research/solo_flexible research/solo_web research/topology'''.split()
+SKILLS = ('fde/research_skills.json', 'fde/vendor_guides.json', 'fde/vendor_skills.json', 'fde/vendor_terms.txt', 'fde/vendor_licenses.txt')
 AGENT_PYTHON = '''agent-framework-core agent-framework-openai aiohttp azure-identity azure-storage-blob fastapi httpx httpx-sse
     jsonschema lxml mcp openai pydantic python-dotenv pyyaml uvicorn azure-ai-agentserver-core azure-ai-agentserver-invocations
     azure-monitor-opentelemetry-exporter opentelemetry-sdk'''.split()
@@ -60,7 +61,7 @@ def requirements(names):
 
 def runtime_inputs(role):
     if role == 'agent':
-        return dict(files=sorted(['fde/research_skills.json', *(f'{name}.py' for name in AGENT)]), requirements=requirements(AGENT_PYTHON))
+        return dict(files=sorted([*SKILLS, *(f'{name}.py' for name in AGENT)]), requirements=requirements(AGENT_PYTHON))
     if role not in ('gateway', 'worker'):
         raise ValueError('Unknown enterprise role.')
     modules = '''azure_catalog azure_library azure_runtime azure_storage browser external foundry_index gateway
@@ -69,7 +70,7 @@ def runtime_inputs(role):
     dependencies = set('''aiohttp azure-identity azure-monitor-opentelemetry-exporter azure-storage-blob defusedxml fastapi httpx openai
                           openpyxl opentelemetry-sdk pydantic pyjwt pypdf uvicorn'''.split())
     if role == 'gateway':
-        files.update({'fde/enterprise.html', 'fde/enterprise.py', 'fde/dialogue.py', 'fde/articles.py', 'fde/learn.py', 'fde/topics.py',
+        files.update({*SKILLS, 'fde/skills.py', 'fde/skill_store.py', 'fde/vendors.py', 'fde/enterprise.html', 'fde/enterprise.py', 'fde/dialogue.py', 'fde/articles.py', 'fde/learn.py', 'fde/topics.py',
                       'fde/graph_reader.py', 'fde/model.py', 'fde/turn_trace.py', 'research/topology.py', 'research/topology.js',
                       'research/azure2.json', 'node_modules/elkjs/lib/elk.bundled.js', 'node_modules/elkjs/LICENSE.md',
                       'node_modules/marked/lib/marked.esm.js', 'node_modules/marked/LICENSE',
@@ -82,7 +83,7 @@ def runtime_inputs(role):
             installed = json.loads(source(folder + '/package.json').read_text(encoding='utf-8'))
             if installed['version'] != lock[folder]['version']:
                 raise ValueError('Browser assets do not match the lock file. Run npm ci --ignore-scripts.')
-        dependencies.update({'agent-framework-core', 'agent-framework-openai', 'mcp', 'httpx-sse', 'python-dotenv'})
+        dependencies.update({'agent-framework-core', 'agent-framework-openai', 'mcp', 'httpx-sse', 'python-dotenv', 'pyyaml'})
     else:
         dependencies.update({'azure-ai-contentunderstanding', 'graphifyy'})
     for name in files:

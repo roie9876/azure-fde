@@ -1,0 +1,38 @@
+{
+  "cloud-comparison": {
+    "version": 1,
+    "vendor": "general",
+    "description": "Compare vendors fairly: Azure, AWS, Google Cloud, Oracle, Claude or Copilot, including migration and multicloud choices.",
+    "instructions": "Fix the criteria from the request before researching: function, scale limits, availability commitment, regions, security and identity, operations, billing units and lock-in as relevant. Map each requirement to the closest equivalent service per vendor and say when the match is partial. Look up the same facts for every vendor: the service's own quota page, feature or compatibility page, reliability or SLA terms and pricing page. Compare the same tier, redundancy, region type and billing period. Separate default limits from adjustable quotas. Check for differences hidden by similar names: consistency, failure domain, minimum billed duration, included traffic, and which side of a shared responsibility the customer keeps. Put one citation per vendor in each table row, and 'not verified' where a page was not found. Give a recommendation for the stated needs, the strongest argument against it, and the condition that would change it. Without stated needs, give a decision rule instead of a single winner."
+  },
+  "aws-research": {
+    "version": 1,
+    "vendor": "aws",
+    "description": "How to research any AWS service: quotas, regions, pricing terms, resilience and exceptions.",
+    "instructions": "Start with the owning service's user or developer guide. For limits read that guide's quotas page or the service's endpoints and quotas page in the AWS General Reference, and keep the difference between adjustable and fixed quotas, and between account, Region and resource scope. Treat blogs and whitepapers as background: a newer reference page wins. Check whether a feature depends on the launch type, engine version, storage class or edition. For resilience separate zonal, Regional and global services, and what the customer must configure across Availability Zones. For permissions distinguish identity policies, resource policies and organization guardrails. For cost name every billed dimension, minimum duration or size, and data transfer. Never infer availability in a Region from a general feature page."
+  },
+  "google-research": {
+    "version": 1,
+    "vendor": "google",
+    "description": "How to research any Google Cloud service: quotas, locations, pricing terms, resilience and exceptions.",
+    "instructions": "Start with the product's own documentation. For limits read its quotas and limits page, and separate adjustable quotas from fixed system limits, per project, region or resource. Check the product mode or edition, such as a managed versus standard mode, because limits and responsibilities differ. For placement separate zonal, regional, dual-region and multi-region resources and what each one survives. For networking remember that networks are global and subnets regional, and verify the consequences instead of copying patterns from other clouds. For access distinguish organization policy, roles, service accounts and workload identity. For cost find the billed units, minimum duration, commitments and network charges. Keep release stage labels such as Preview."
+  },
+  "oracle-research": {
+    "version": 1,
+    "vendor": "oracle",
+    "description": "How to research any Oracle Cloud Infrastructure or Oracle Database cloud service: limits, regions, redundancy and exceptions.",
+    "instructions": "Search with the exact Oracle service name, then open the service's overview and the page for the specific feature. For limits use the limits by service page together with the service's own limits page, and separate Universal Credits limits from Free Tier or trial limits. Check whether a region has one or several availability domains before recommending placement, and use fault domains where there is only one. For databases verify the exact service, edition, license model and database version, because features differ between them. For network links check redundancy requirements on both sides. Oracle documentation search is weaker than for the other vendors: if the owning page is not found, try the parent service name once, then state the gap."
+  },
+  "copilot-research": {
+    "version": 1,
+    "vendor": "github",
+    "description": "How to research GitHub Copilot: plans, usage billing, models, policies, privacy, agents and supported editors.",
+    "instructions": "State the plan first: individual, Business and Enterprise plans differ in features, policy control, billing and data handling. Billing has changed: check that a page describes the current usage model and is not marked legacy, and say which plan and date it applies to. For models read the supported models page and its conditions, including availability per plan, per client and any retirement notice. For administration separate enterprise, organization and personal settings, and check which one wins. For privacy cite the page that states what is collected, retained or excluded, and note where content exclusion does not apply. Separate GitHub Copilot from Microsoft 365 Copilot, Copilot Studio and other Microsoft products with similar names."
+  },
+  "claude-research": {
+    "version": 1,
+    "vendor": "anthropic",
+    "description": "How to research Claude: models, context, pricing, rate limits, prompt caching, tools, Claude Code and cloud platforms.",
+    "instructions": "Name the exact model and version, because limits, prices and features differ. For capability read the models overview, for cost the pricing page, and for throughput the rate limits page of the owning platform. State where Claude is used: the Claude API, Claude apps, Claude Code, or a cloud provider's platform. Features, quotas, data handling and release dates can differ between them, so verify the platform's own page before applying a rule from another. Separate a model's context window from its maximum output. For cost include cached reads and writes, batch processing and long context terms when relevant. Keep beta labels and required settings. Do not describe a model from memory."
+  }
+}

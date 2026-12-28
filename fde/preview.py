@@ -19,6 +19,7 @@ from .enterprise import _gateway, sample_pdf
 from .history import History, LocalRows
 from .identity import EnterpriseEntra, User, check_access, current_user, require_action
 from .ingestion import FileAnalysis, IngestionError, clamav_scanner, screen_file, validate_input
+from .skill_store import SkillStore
 from .onboarding import Authorization, ConnectorPolicy, SourceCommand, SourceEdit, UPLOAD
 
 
@@ -55,6 +56,10 @@ async def fixture_scan(data):
     if data != SAMPLE_PDF and data not in EXAMPLES.values():
         raise ValueError('No scanner available for user files.')
     return True
+
+
+async def offline_fetch(repository, commit, path):
+    raise HTTPException(422, 'GitHub import is not available in the local preview.')
 
 
 class PreviewPdfAnalyzer:
@@ -103,7 +108,8 @@ def create_preview(directory, *, personal_uploads=False):
     scan = clamav_scanner(binary) if binary else fixture_scan
     app = _gateway(users, Path(directory) / 'preview.db', scan=scan, group_ids=users.groups,
                    analyzer=PreviewPdfAnalyzer(users.tenant, scan),
-                   history=History(LocalRows(), f'{users.tenant}:{users.audience}', days=90))
+                   history=History(LocalRows(), f'{users.tenant}:{users.audience}', days=90),
+                   skills=SkillStore(LocalRows(), f'{users.tenant}:{users.audience}', fetch=offline_fetch))
     library = app.state.library
     catalog = library.catalog
     if personal_uploads:

@@ -1,8 +1,8 @@
 # Azure FDE
 
-**A private website where your team asks questions about Azure and about your own documents, and gets clear answers that show where they came from.**
+**A private website where your team asks questions about Azure, other clouds and your own documents, and gets clear answers that show where they came from.**
 
-Think of it as a careful assistant for people who plan, buy or run things in Azure. You type a question in everyday language. It reads Microsoft's official documentation, reads the documents you gave it, and writes an answer with numbered sources you can open and check. It can also draw a diagram.
+Think of it as a careful assistant for people who plan, buy or run things in Azure. You type a question in everyday language. It reads the official documentation, reads the documents you gave it, and writes an answer with numbered sources you can open and check. It can also draw a diagram.
 
 [![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Froie9876%2Fazure-fde%2Fmain%2Finfra%2Fazuredeploy.json/createUIDefinitionUri/https%3A%2F%2Fraw.githubusercontent.com%2Froie9876%2Fazure-fde%2Fmain%2Finfra%2FcreateUiDefinition.json)
 
@@ -19,6 +19,8 @@ Think of it as a careful assistant for people who plan, buy or run things in Azu
 | Understand Azure | *What is the difference between Azure Backup and Azure Site Recovery? Keep it simple.* |
 | Find something in your own documents | *How long does our backup standard say we must keep recovery points?* |
 | Check a plan against your rules | *Does this design meet our backup standard? List the gaps.* |
+| Compare clouds | *Compare Azure Functions and AWS Lambda for an API with sudden peaks. Include price.* |
+| Ask about coding assistants | *How is GitHub Copilot Business billed?* |
 | See a picture | *Draw how a website can read files from storage without going over the internet.* |
 
 FDE stands for *forward deployed engineer*: someone who sits with a team and helps them get technical decisions right.
@@ -29,14 +31,14 @@ FDE stands for *forward deployed engineer*: someone who sits with a team and hel
 flowchart LR
     You([You]) -->|ask a question| Site[Azure FDE website]
     Site -->|searches| Docs[(Your documents)]
-    Site -->|looks up| Learn[Microsoft documentation]
+    Site -->|looks up| Learn[Official vendor documentation]
     Site -->|asks| AI[AI model]
     Site -->|answer with sources| You
 ```
 
 1. **You sign in** with your Microsoft work account. Only people you choose can get in.
 2. **You add documents** if you want to, such as PDFs, Office files or images. Only you can see them, unless your administrator sets up shared libraries.
-3. **You ask a question** and choose whether to use your documents, Microsoft's documentation, or both.
+3. **You ask a question** and choose whether to use your documents, official documentation, or both.
 4. **You check the answer.** Every numbered source opens the exact passage it came from. AI can be wrong, so check before you act on it.
 5. **You come back to it.** Your chats stay under **History**. You can continue them, delete them, or export an answer or a whole chat to PDF.
 
@@ -105,6 +107,12 @@ The command finds your installation by itself. It is safe to run again if anythi
 2. Scroll down to **Sources**, open one and compare it with the answer. Very simple questions can get a quick answer without sources.
 3. Open **Knowledge** and switch on **Allow personal sources**. This is needed once, and lets people add their own documents.
 4. In **Knowledge**, choose **Add source** and pick a document of your own, such as a PDF. Follow the steps, wait until it says it is ready, and ask something the document answers.
+
+### Other clouds and skills
+
+Besides Azure, people can ask about AWS, Google Cloud, Oracle Cloud, GitHub Copilot and Claude, alone or in a comparison. Each statement is backed by that vendor's own documentation, and cloud prices come from the vendor's public price list or pricing page.
+
+Open **Skills** to see the short guides the researcher follows, such as what to check for a database or a network. Everyone can read them. The administrator can edit, add, import from GitHub, turn off or remove them, then press **Apply** to make the changes live, and go back to an earlier version. The same page has a switch for each vendor.
 
 ### Invite other people
 

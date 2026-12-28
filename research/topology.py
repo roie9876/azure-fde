@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from fde.browser import AZURE_ICONS
 from fde.runtime import SourceError, public_question
+from fde.vendors import PREFIXES, SOURCE
 
 
 ICONS = {
@@ -78,6 +79,18 @@ ICONS = {
     'internet': 'general/Globe', 'intune': 'intune/Intune',
 }
 
+# Names of shapes that ship with draw.io, used only in the exported file. No vendor artwork is bundled for these.
+AWS_SHAPES = {f'aws_{kind}': 'mxgraph.aws4.' + shape for kind, shape in {
+    'lambda': 'lambda', 'api_gateway': 'api_gateway', 's3': 's3', 'dynamodb': 'dynamodb', 'rds': 'rds', 'aurora': 'aurora', 'ec2': 'ec2',
+    'eks': 'eks', 'ecs': 'ecs', 'fargate': 'fargate', 'cloudfront': 'cloudfront', 'route53': 'route_53', 'transit_gateway': 'transit_gateway',
+    'direct_connect': 'direct_connect', 'vpn': 'site_to_site_vpn', 'cognito': 'cognito', 'bedrock': 'bedrock', 'secrets_manager': 'secrets_manager',
+    'kms': 'key_management_service', 'sqs': 'sqs', 'sns': 'sns', 'eventbridge': 'eventbridge', 'kinesis': 'kinesis',
+    'msk': 'managed_streaming_for_kafka', 'elasticache': 'elasticache', 'load_balancer': 'elastic_load_balancing', 'vpc': 'vpc',
+    'nat_gateway': 'nat_gateway', 'internet_gateway': 'internet_gateway', 'waf': 'waf', 'shield': 'shield', 'cloudwatch': 'cloudwatch',
+    'cloudtrail': 'cloudtrail', 'iam': 'identity_and_access_management', 'organizations': 'organizations', 'backup': 'backup',
+    'efs': 'elastic_file_system', 'ebs': 'elastic_block_store', 'redshift': 'redshift', 'glue': 'glue', 'athena': 'athena',
+    'step_functions': 'step_functions', 'sagemaker': 'sagemaker', 'privatelink': 'privatelink', 'network_firewall': 'network_firewall'}.items()}
+
 MAX_VIEWS = 4
 DESIGN_VIEWS = 6
 GUIDANCE = """
@@ -112,6 +125,16 @@ later views (e.g. "nodes":["a","b"]); use full objects for new nodes. Never chan
 Use short labels; no headings or introductions to the blocks. The viewer supplies titles and captions."""
 
 
+def vendor_guidance(wanted):
+    others = [vendor for vendor in wanted if vendor != 'azure']
+    if not others:
+        return ''
+    text = ('\nA component of another vendor needs the field "vendor" (' + ', '.join(others) + ') and kind "other". Never use an Azure kind for it. '
+            'Omit vendor for Azure components and for customer systems. Use vnet and subnet for the equivalent network boundaries. '
+            'When comparing architectures draw one view per vendor.')
+    return text + (' For AWS use these kinds where they match: ' + ', '.join(AWS_SHAPES) + '.' if 'aws' in others else '')
+
+
 VIEW_GUIDANCE = view_guidance(MAX_VIEWS)
 
 DESIGN_GUIDANCE = view_guidance(DESIGN_VIEWS) + """
@@ -134,6 +157,17 @@ class Node(BaseModel, extra='forbid', strict=True, str_strip_whitespace=True):
     kind: Identifier = 'other'
     vnet: Label | None = None
     subnet: Label | None = None
+    vendor: Literal[tuple(PREFIXES)] | None = None
+
+    @model_validator(mode='after')
+    def match_vendor(self):
+        if self.kind in AWS_SHAPES:
+            self.vendor = 'aws'
+        elif self.vendor == 'azure':
+            self.vendor = None
+        elif self.vendor:
+            self.kind = 'other'
+        return self
 
 
 class Edge(BaseModel, extra='forbid', strict=True, str_strip_whitespace=True):
@@ -168,7 +202,7 @@ class Topology(BaseModel, extra='forbid', strict=True, str_strip_whitespace=True
     def public_view(self):
         encoded = self.model_dump_json()
         public_question(encoded)
-        if re.search(r'\b(?:MS|EXT)\d+:P\d+\b', encoded):
+        if re.search(rf'\b(?:{SOURCE}|EXT)\d+:P\d+\b', encoded):
             raise ValueError('Use passage IDs in the answer, not in the graph.')
         return self.model_dump(exclude_none=True)
 

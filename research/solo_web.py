@@ -22,6 +22,8 @@ from fde import learn
 from fde.model import ModelUnavailable
 from fde.runtime import public_question
 from fde.version import BUILD
+from fde.skills import MAX_SKILLS
+from fde.vendors import PREFIXES
 from research import agent, focused, local_skills, solo, solo_flexible, topology
 
 
@@ -127,6 +129,12 @@ class FocusedQuestion(PublicRequest):
 class PublicSiteQuestion(FocusedQuestion):
     web_search: Literal[False] = False
     skill_edits: dict[str, local_skills.Content] = Field(default_factory=dict, max_length=16)
+
+
+class EnterpriseQuestion(PublicSiteQuestion):
+    """The organization's administrator can also add skills and turn bundled ones off."""
+    skill_edits: dict[str, local_skills.Content | None] = Field(default_factory=dict, max_length=MAX_SKILLS)
+    vendors: list[Literal[tuple(PREFIXES)]] = Field(default_factory=lambda: list(PREFIXES), min_length=1, max_length=len(PREFIXES))
 
 
 class Review(BaseModel, extra="forbid", strict=True):

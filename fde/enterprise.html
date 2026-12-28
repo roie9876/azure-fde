@@ -236,6 +236,31 @@ dialog::backdrop {background:color-mix(in srgb,var(--cp-text) 22%,transparent);b
 .saved-chat .grow {overflow-wrap:anywhere}
 .saved-chat strong,.saved-chat small {display:block}
 .saved-chat time {flex:none;font-size:13px;color:var(--cp-text-muted)}
+#skills-view {overflow:auto;padding:24px max(24px,calc((100% - 960px)/2)) 64px}
+#skill-pending {position:sticky;top:-24px;z-index:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 12px;margin:12px 0;background:var(--cp-selection);border:1px solid var(--cp-border);border-radius:6px}
+#skill-pending[hidden] {display:none}
+#vendor-switches {border:1px solid var(--cp-border);border-radius:6px;margin:12px 0;padding:4px 12px}
+#vendor-switches div {display:flex;flex-wrap:wrap;gap:0 20px}
+#skill-tools {display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:16px 0}
+#skill-tools label {display:grid;gap:4px;font-size:14px}
+#skill-list h2 {font-size:16px;margin:24px 0 4px}
+.skill-row {display:flex;gap:12px;align-items:baseline;width:100%;text-align:left;justify-content:start;flex-wrap:nowrap;border:0;border-bottom:1px solid var(--cp-border);border-radius:0;padding:12px 4px;font-weight:400}
+.skill-row strong,.skill-row small {display:block;overflow-wrap:anywhere}
+.skill-row small,.skill-meta {color:var(--cp-text-muted);font-size:13px}
+.skill-row[data-on=false] strong {color:var(--cp-text-muted);text-decoration:line-through}
+.skill-tag {flex:none;font-size:12px;font-weight:600;padding:2px 8px;border-radius:10px;background:var(--cp-surface-soft);border:1px solid var(--cp-border);margin-left:4px}
+#skill-page h1 {overflow-wrap:anywhere;margin:16px 0 4px}
+#skill-page .row {flex-wrap:wrap}
+#skill-form label,#skill-new label {display:grid;gap:4px;margin:12px 0;font-size:14px}
+#skill-form textarea {width:100%;font:14px/1.6 Consolas,"Courier New",monospace;resize:vertical}
+#skill-text,#skill-diff {margin-top:16px;padding:16px;border:1px solid var(--cp-border);border-radius:6px;background:var(--cp-surface);overflow-wrap:anywhere}
+#skill-diff {white-space:pre-wrap;font:13px/1.6 Consolas,"Courier New",monospace}
+#skill-diff ins,#skill-diff del {display:block;text-decoration:none;padding:0 6px}
+#skill-diff ins {background:color-mix(in srgb,var(--cp-success) 16%,transparent)}
+#skill-diff del {background:color-mix(in srgb,var(--cp-danger) 14%,transparent)}
+#skill-found {max-height:320px;overflow:auto;border-top:1px solid var(--cp-border);margin-top:12px}
+#skill-dialog,#skill-history {width:min(640px,calc(100vw - 32px))}
+#skill-status[data-error=true] {color:var(--cp-danger)}
 #print-root {display:none}
 @media print {
   @page {margin:16mm 14mm}
@@ -562,6 +587,7 @@ progress {width:100%;height:12px;accent-color:var(--cp-link)}
         <button id="ask-tab" aria-controls="ask-view" aria-pressed="true"><svg aria-hidden="true"><use href="/icons.svg#message-square-text"/></svg>Chat</button>
         <button id="knowledge-tab" aria-controls="knowledge-view" aria-pressed="false"><svg aria-hidden="true"><use href="/icons.svg#folders"/></svg>Knowledge</button>
         <button id="admin-tab" aria-controls="admin-view" aria-pressed="false" hidden><svg aria-hidden="true"><use href="/icons.svg#messages-square"/></svg>All chats</button>
+        <button id="skills-tab" aria-controls="skills-view" aria-pressed="false" hidden><svg aria-hidden="true"><use href="/icons.svg#wand-sparkles"/></svg>Skills</button>
       </nav>
       <div id="rail-content">
         <section class="rail-section" id="recents" hidden>
@@ -708,6 +734,69 @@ progress {width:100%;height:12px;accent-color:var(--cp-link)}
         <p class="notice" id="admin-person"></p>
         <div id="admin-turns"></div>
       </div>
+    </section>
+    <section id="skills-view" aria-label="Skills" hidden>
+      <div id="skill-browse">
+        <div class="row heading"><svg aria-hidden="true"><use href="/icons.svg#wand-sparkles"/></svg><h1 class="grow">Skills</h1>
+          <button id="skill-versions" hidden><svg aria-hidden="true"><use href="/icons.svg#history"/></svg>History</button>
+          <button id="skill-add" class="primary" hidden><svg aria-hidden="true"><use href="/icons.svg#plus"/></svg>Add skill</button>
+        </div>
+        <p class="notice" id="skill-note"></p>
+        <div id="skill-tools">
+          <label>Vendor<select id="skill-vendor"></select></label>
+          <label class="grow">Find<input type="text" id="skill-filter" autocomplete="off" placeholder="Name or topic"></label>
+        </div>
+      </div>
+      <div id="skill-pending" hidden>
+        <strong class="grow" id="skill-pending-text"></strong>
+        <button id="skill-discard">Discard</button>
+        <button id="skill-apply" class="primary"><svg aria-hidden="true"><use href="/icons.svg#check"/></svg>Apply</button>
+      </div>
+      <p class="notice" id="skill-status" role="status" aria-live="polite"></p>
+      <fieldset id="vendor-switches"><legend>Vendors the agent answers about</legend><div></div></fieldset>
+      <div id="skill-list"></div>
+      <div id="skill-page" hidden>
+        <div class="row">
+          <button id="skill-back"><svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg>Skills</button>
+          <span class="grow"></span>
+          <span id="skill-actions" class="row"></span>
+        </div>
+        <h1 id="skill-name" tabindex="-1"></h1>
+        <p class="skill-meta" id="skill-meta"></p>
+        <p id="skill-about" dir="auto"></p>
+        <form id="skill-form" autocomplete="off" hidden>
+          <label>Vendor<select id="skill-edit-vendor"></select></label>
+          <label>When to use it<textarea id="skill-description" rows="3" maxlength="1024" required dir="auto"></textarea></label>
+          <label>Instructions (Markdown)<textarea id="skill-instructions" rows="24" maxlength="20000" required dir="auto"></textarea></label>
+          <p class="notice">Use public text only, without links, email addresses, IDs or credentials.</p>
+          <div class="row"><button class="primary">Save draft</button><button type="button" id="skill-cancel">Cancel</button></div>
+        </form>
+        <div id="skill-text"></div>
+        <div id="skill-diff" hidden></div>
+      </div>
+      <dialog id="skill-dialog" aria-labelledby="skill-dialog-title">
+        <div class="row"><h2 class="grow" id="skill-dialog-title">Add skill</h2>
+          <button type="button" class="quiet icon" id="skill-dialog-close" aria-label="Close" title="Close"><svg aria-hidden="true"><use href="/icons.svg#x"/></svg></button></div>
+        <form id="skill-new" autocomplete="off">
+          <h3>Write your own</h3>
+          <label>Name<input type="text" id="skill-new-name" maxlength="64" pattern="[a-z][a-z0-9\-]{2,63}" placeholder="my-review-checklist" required></label>
+          <button>Continue</button>
+        </form>
+        <form id="skill-github" autocomplete="off">
+          <h3>Copy from a public GitHub repository</h3>
+          <label class="field">Vendor<select id="skill-source-vendor"></select></label>
+          <label class="field">Repository<input type="text" id="skill-repository" placeholder="owner/repository" required></label>
+          <button>Find skills</button>
+          <p class="notice" id="skill-dialog-status" role="status"></p>
+          <input type="text" id="skill-found-filter" placeholder="Find a skill" aria-label="Find a skill" hidden>
+          <div id="skill-found"></div>
+        </form>
+      </dialog>
+      <dialog id="skill-history" aria-labelledby="skill-history-title">
+        <div class="row"><h2 class="grow" id="skill-history-title">Applied versions</h2>
+          <button type="button" class="quiet icon" id="skill-history-close" aria-label="Close" title="Close"><svg aria-hidden="true"><use href="/icons.svg#x"/></svg></button></div>
+        <div id="skill-history-list"></div>
+      </dialog>
     </section>
     <section id="knowledge-view" aria-label="Manage knowledge">
     <div class="row heading">
@@ -1068,7 +1157,10 @@ function clearAccess(signingOut=false) {
   savedChats=[];
   reviewed=null;
   recentChats();
-  element('admin-tab').hidden=element('admin-view').hidden=true;
+  element('admin-tab').hidden=element('admin-view').hidden=element('skills-tab').hidden=element('skills-view').hidden=true;
+  skillState=skillShown=skillFound=null;
+  for(const dialog of [skillDialog,skillHistory])if(dialog.open)dialog.close();
+  for(const key of ['skill-list','skill-text','skill-diff','skill-history-list'])element(key).replaceChildren();
   for(const key of ['admin-chats','admin-turns','admin-user','admin-person'])element(key).replaceChildren();
   closeSetup();
   element('access').hidden=element('check').hidden=true;
@@ -1138,6 +1230,7 @@ async function authenticated(path,options={},forceRefresh=false) {
   if(transfer&&response.status>=500)throw new FolderProblem('File processing is unavailable. Check the saved status before retrying.');
   if(response.status===422||response.status===413) {
     const {detail}=await response.json();
+    if(typeof detail==='string'&&path.startsWith('/api/skills/'))throw new FolderProblem(detail);
     if(Array.isArray(detail))throw new FolderProblem(detail.map(({index,reason})=>
       `${manifest[index]?.path||selected?.files?.[index]?.path||'File '+(index+1)}: ${reason.replaceAll('_',' ')}`).join('; '));
   }
@@ -1902,10 +1995,11 @@ async function showAccess(refresh=false) {
   tabCanAsk=session.permissions.includes('ask');
   element('new-chat').hidden=element('ask-tab').hidden=!tabCanAsk;
   element('admin-tab').hidden=!session.chat_history||!session.permissions.includes('review_chats');
+  element('skills-tab').hidden=!session.skills;
   if(tabCanAsk)await loadOptions();else resetChat(true);
   element('access').hidden=false;
   element('welcome').hidden=true;
-  showView(tabCanAsk);
+  showView(tabCanAsk?'ask':'knowledge');
   message('');
 }
 
@@ -1914,7 +2008,18 @@ function write(path,data,method='POST') {
 }
 
 let options, turns=[], active, epoch=0, timer, tables=[], graph=null;
-const graphNames={entity:'Entity relationships',topic:'Topic diversity',deep:'Deep research',mixed:'Library and Microsoft Learn',articles:'Linked articles and Microsoft Learn',quick:'Quick answer',vision:'Original image analysis'};
+const docHosts={'learn.microsoft.com':'Microsoft Learn','docs.aws.amazon.com':'AWS documentation','aws.amazon.com':'AWS website',
+  'docs.cloud.google.com':'Google Cloud documentation','cloud.google.com':'Google Cloud website','ai.google.dev':'Google AI documentation',
+  'docs.oracle.com':'Oracle documentation','www.oracle.com':'Oracle price list','prices.azure.com':'Azure retail prices',
+  'azure.microsoft.com':'Azure website','pricing.us-east-1.amazonaws.com':'AWS price list','docs.github.com':'GitHub Docs','platform.claude.com':'Claude documentation','code.claude.com':'Claude Code documentation'};
+const docHost=url=>{try{return docHosts[new URL(url).hostname]||'Official documentation';}catch{return 'Official documentation';}};
+function sourceCount(turn) {
+  const pages=new Map(turn.citations.filter(item=>item.source==='learn').map(item=>[item.url,docHost(item.url)]));
+  const publishers=new Set(pages.values());
+  const one=publishers.size===1?[...publishers][0]:'official';
+  return `${pages.size} ${one} ${pages.size===1?'source':'sources'}`;
+}
+const graphNames={entity:'Entity relationships',topic:'Topic diversity',deep:'Deep research',mixed:'Library and official documentation',articles:'Linked articles and official documentation',quick:'Quick answer',vision:'Original image analysis'};
 const deepButton=element('deep-research');
 let lexer, privateDraft=false;
 const deepMode=()=>Boolean(options?.deep_research)&&(deepButton.hidden||deepButton.getAttribute('aria-pressed')==='true');
@@ -2001,7 +2106,7 @@ function renderSaved() {
         return message('That chat was deleted or its library is no longer available to you.',true);
       }
       await loadOptions(found);
-      showView(true);
+      showView('ask');
       message('');
       questionBox.focus();
     });
@@ -2039,7 +2144,7 @@ function recentChats() {
       continue;
     }
     const current=chat.ids[0]===turns[0];
-    const label=Object.keys(chat.sources).map(key=>key==='learn'?chat.topic||'Microsoft Learn':names([key])).join(', ')||'Azure FDE';
+    const label=Object.keys(chat.sources).map(key=>key==='learn'?chat.topic||'Official documentation':names([key])).join(', ')||'Azure FDE';
     const row=document.createElement('div');
     row.className='thread';
     row.setAttribute('aria-current',String(current));
@@ -2054,7 +2159,7 @@ function recentChats() {
     open.onclick=()=>run(async()=>{
       if(active)return message('Finish or cancel the current question first.');
       await loadOptions(chat);
-      showView(true);
+      showView('ask');
       message('');
       questionBox.focus();
     });
@@ -2097,15 +2202,14 @@ function rememberChat() {
   recentChats();
 }
 
-function showView(ask,admin=false) {
+function showView(name) {
+  const ask=name==='ask';
   if(viewport.matches)sidebar(false);
-  element('ask-view').hidden=!ask;
-  element('knowledge-view').hidden=ask||admin;
-  element('admin-view').hidden=!admin;
-  element('ask-tab').setAttribute('aria-pressed',String(ask));
-  element('knowledge-tab').setAttribute('aria-pressed',String(!ask&&!admin));
-  element('admin-tab').setAttribute('aria-pressed',String(admin));
-  element('bar-title').textContent=ask?(turns.length?'Chat':'New chat'):admin?'All chats':'Knowledge';
+  for(const view of ['ask','knowledge','admin','skills']) {
+    element(view+'-view').hidden=view!==name;
+    element(view+'-tab').setAttribute('aria-pressed',String(view===name));
+  }
+  element('bar-title').textContent=ask?(turns.length?'Chat':'New chat'):{knowledge:'Knowledge',admin:'All chats',skills:'Skills'}[name];
   element('export-chat').hidden=element('export-answer').hidden=!ask||!turns.length||Boolean(active);
   if(ask)resizeComposer();
 }
@@ -2324,7 +2428,7 @@ function selectionChanged(keepCollection=false,choice=null) {
   if(!keys.length)element('collection-form').hidden=true;
   if(options.deep_research)element('answer-mode').textContent=!keys.length?'No sources selected':
     automatic&&privateSources?'Selected libraries and Microsoft Learn':
-    automatic?'Microsoft Learn research':deep?'Deep research: selected libraries only':'Answers from selected sources';
+    automatic?'Research in official documentation':deep?'Deep research: selected libraries only':'Answers from selected sources';
   sourcePins();
   resizeComposer();
   tables=options.libraries.filter(source=>source.id in selected).flatMap(source=>
@@ -2501,7 +2605,7 @@ async function loadOptions(chat=chats.get(turns[0])) {
   questionBox.setAttribute('aria-describedby',['answer-mode',options.history&&'history-notice',options.trace_notice&&'turn-notice'].filter(Boolean).join(' '));
   deepButton.hidden=!options.deep_research;
   deepButton.setAttribute('aria-pressed',String(Boolean(options.deep_research&&chat?.deep&&Object.keys(before).length&&!('learn' in before))));
-  options.libraries.push({id:'learn',name:'Microsoft Learn',tag:'learn',revision:0});
+  options.libraries.push({id:'learn',name:options.deep_research?'Official documentation':'Microsoft Learn',tag:'learn',revision:0});
   for(const item of options.libraries)renderChoice(item);
   starters();
   applyFilter();
@@ -2578,7 +2682,7 @@ function citation(item,index,readonly=false) {
     link.href=item.url;
     link.target='_blank';
     link.rel='noopener noreferrer';
-    link.textContent=item.kind==='article'?'Open linked article':'Microsoft Learn';
+    link.textContent=item.kind==='article'?'Open linked article':docHost(item.url);
     details.append(link);
   } else if(readonly||item.outdated) {
     if(item.outdated) {
@@ -2626,7 +2730,7 @@ const answerFailures={
   answer_model_unavailable:'The answer model could not complete the response. Try again shortly.',
   answer_timeout:'The request timed out. Try again with a narrower question.',
   search_failed:'A selected source could not be searched or its evidence could not be verified.',
-  learn_failed:'Microsoft Learn could not be verified.',
+  learn_failed:'The official documentation could not be verified.',
   graph_evidence_unavailable:'The graph evidence could not be verified.'
 };
 
@@ -2643,46 +2747,51 @@ function evidenceButton(number,evidence) {
   return reference;
 }
 
+const markdownTags={paragraph:'p',heading:'h4',strong:'strong',em:'em',del:'del',blockquote:'blockquote',list_item:'li',br:'br',hr:'hr'};
+
+function addNode(parent,tag) {
+  const node=document.createElement(tag);
+  parent.append(node);
+  return node;
+}
+
+function renderMarkdown(parent,tokens,text) {
+  for(const token of tokens) {
+    if(token.type==='space')continue;
+    if(token.type==='table') {
+      const scroll=addNode(parent,'div');
+      scroll.className='table-scroll';
+      const table=addNode(scroll,'table');
+      const head=table.createTHead(),body=table.createTBody();
+      for(const cells of [token.header,...token.rows]) {
+        const row=(cells===token.header?head:body).insertRow();
+        for(const cell of cells)renderMarkdown(addNode(row,cell.header?'th':'td'),cell.tokens,text);
+      }
+    } else if(token.type==='list') {
+      const list=addNode(parent,token.ordered?'ol':'ul');
+      if(token.ordered)list.start=token.start;
+      renderMarkdown(list,token.items,text);
+    } else if(token.type==='code'||token.type==='codespan') {
+      addNode(parent,token.type==='code'?'pre':'code').textContent=token.text;
+    } else if(Object.hasOwn(markdownTags,token.type))renderMarkdown(addNode(parent,markdownTags[token.type]),token.tokens||[],text);
+    else if(token.tokens)renderMarkdown(parent,token.tokens,text);
+    else text(parent,token.text??token.raw);
+  }
+}
+
 function renderReport(turn,evidence) {
   const block=document.createElement('div');
   block.className='claim report';
   block.dir='auto';
   const references=new Map(turn.citations.map((item,index)=>[item.ref||item.location,index+1]));
-  const tags={paragraph:'p',heading:'h4',strong:'strong',em:'em',del:'del',blockquote:'blockquote',list_item:'li',br:'br',hr:'hr'};
-  function add(parent,tag) {
-    const node=document.createElement(tag);
-    parent.append(node);
-    return node;
-  }
+  const add=addNode;
   function text(parent,value) {
-    for(const part of value.split(/(\[(?:MS\d+:P|LIB|WEB)\d+\]|\bMS\d+:P\d+\b)/g)) {
+    for(const part of value.split(/(\[(?:(?:MS|EXT|AWSDOC|GCPDOC|OCIDOC|GHDOC|CLDOC)\d+:P|LIB|WEB)\d+\]|\b(?:MS|EXT|AWSDOC|GCPDOC|OCIDOC|GHDOC|CLDOC)\d+:P\d+\b)/g)) {
       const number=references.get(part.replace(/^\[|\]$/g,''));
       parent.append(number?evidenceButton(number,evidence):part);
     }
   }
-  function render(parent,tokens) {
-    for(const token of tokens) {
-      if(token.type==='space')continue;
-      if(token.type==='table') {
-        const scroll=add(parent,'div');
-        scroll.className='table-scroll';
-        const table=add(scroll,'table');
-        const head=table.createTHead(),body=table.createTBody();
-        for(const cells of [token.header,...token.rows]) {
-          const row=(cells===token.header?head:body).insertRow();
-          for(const cell of cells)render(add(row,cell.header?'th':'td'),cell.tokens);
-        }
-      } else if(token.type==='list') {
-        const list=add(parent,token.ordered?'ol':'ul');
-        if(token.ordered)list.start=token.start;
-        render(list,token.items);
-      } else if(token.type==='code'||token.type==='codespan') {
-        add(parent,token.type==='code'?'pre':'code').textContent=token.text;
-      } else if(Object.hasOwn(tags,token.type))render(add(parent,tags[token.type]),token.tokens||[]);
-      else if(token.tokens)render(parent,token.tokens);
-      else text(parent,token.text??token.raw);
-    }
-  }
+  const render=(parent,tokens)=>renderMarkdown(parent,tokens,text);
   try {
     const marker='\n### Requirements and decisions\n';
     const split=turn.report.indexOf(marker);
@@ -2748,16 +2857,15 @@ function answerLabel(turn) {
   if(turn.retrieval==='vision')return 'Visual interpretation · Original images · Not verified deployment state';
   if(turn.retrieval==='quick')return 'Quick answer · No sources consulted';
   if(!turn.report)return 'Selected sources';
-  const count=new Set(turn.citations.filter(item=>item.source==='learn').map(item=>item.url)).size;
   if(turn.retrieval==='mixed'||turn.retrieval==='articles') {
     const libraries=new Set(turn.citations.filter(item=>item.source!=='learn'&&item.kind!=='article').map(item=>item.source)).size;
     const links=turn.citations.filter(item=>item.kind==='article').length;
     return ['Research',libraries&&`${libraries} ${libraries===1?'library':'libraries'}`,links&&`${links} linked article${links===1?'':'s'}`,
-      `${count} Microsoft Learn source${count===1?'':'s'}`].filter(Boolean).join(' · ');
+      sourceCount(turn)].filter(Boolean).join(' · ');
   }
   const depth=turn.run?.depth==='design'?'Design review':turn.run?.depth==='standard'?'Standard research':'Research';
   const review=turn.run?.reviewer?`${turn.run.reviewer} reviewer calls`:'No independent review';
-  return `${depth} · ${count} Microsoft Learn source${count===1?'':'s'} · ${review}`;
+  return `${depth} · ${sourceCount(turn)} · ${review}`;
 }
 
 function runText(turn) {
@@ -2770,6 +2878,7 @@ function runText(turn) {
   lines.push('Public research: Foundry Hosted Agent | Agent: Azure FDE',`Depth: ${run.depth}`);
   if(run.seconds!=null)lines.push(`Public research elapsed: ${run.seconds} s`);
   lines.push(`Calls: ${run.lead??0} lead, ${run.reviewer??0} reviewer, ${run.tools??0} tools | Total tokens: ${run.tokens??'unknown'}`);
+  if(run.skills?.length)lines.push(`Skills used: ${run.skills.join(', ')}`);
   if(run.timings.length)lines.push('','## Stage timing',...run.timings.map(row=>`${row.stage} / ${row.ms} ms`));
   if(run.timeline.length)lines.push('','## Timeline',...run.timeline.map(row=>`${row.seconds}s  ${row.step}`));
   return lines.join('\n');
@@ -3089,7 +3198,7 @@ function chatUnavailable(error) {
   const chat=chats.get(turns[0]);
   if(chat)forgetChat(chat);
   resetChat(true);
-  showView(false);
+  showView('knowledge');
   message([401,403].includes(error)?accessMessage(error):'Conversation unavailable. Refresh access and sources.',true);
 }
 
@@ -3231,7 +3340,7 @@ element('cancel-turn').onclick=()=>{
 };
 element('new-chat').onclick=()=>run(async()=>{
   await loadOptions(null);
-  showView(true);
+  showView('ask');
   questionBox.focus();
   message('');
 });
@@ -3260,7 +3369,7 @@ element('graph-mode').onchange=()=>run(async()=>{
 });
 element('ask-tab').onclick=()=>run(async()=>{
   if(element('ask-view').hidden)await loadOptions();
-  showView(true);
+  showView('ask');
   message('');
   if(!active)questionBox.focus();
 });
@@ -3325,14 +3434,400 @@ element('admin-tab').onclick=()=>run(async()=>{
   if(active)return message('Finish or cancel the current question first.');
   await loadReviews();
   element('turns').replaceChildren();
-  showView(false,true);
+  showView('admin');
+  message('');
+});
+let skillState=null, skillShown=null, skillFound=null;
+const skillRepositories={azure:'microsoft/azure-skills',aws:'aws/agent-toolkit-for-aws',google:'google/skills',oracle:'oracle/skills',
+  github:'github/awesome-copilot',anthropic:'anthropics/skills',general:''};
+const skillDialog=element('skill-dialog'), skillHistory=element('skill-history');
+
+function skillStatus(text,failed=false) {
+  const target=element(skillDialog.open?'skill-dialog-status':'skill-status');
+  target.textContent=text;
+  target.dataset.error=String(failed);
+}
+
+async function skillRun(action) {
+  if(busy)return;
+  busy=true;
+  const controls=Array.from(element('skills-view').querySelectorAll('button')).filter(button=>!button.disabled);
+  controls.forEach(button=>button.disabled=true);
+  skillStatus('Working...');
+  try { await action(); }
+  catch(error) {
+    if(error===409) {
+      await loadSkills().catch(()=>{});
+      skillStatus('The skills changed, or there is nothing to apply. The latest version is shown.',true);
+    } else if(error===404) {
+      closeSkill();
+      await loadSkills().catch(()=>{});
+      skillStatus('That skill or version no longer exists.',true);
+    } else skillStatus(error instanceof FolderProblem?error.message:accessMessage(error),true);
+  } finally {
+    controls.forEach(button=>button.disabled=false);
+    busy=false;
+    resizeComposer();
+  }
+}
+
+const skillWrite=async(path,data={},method='POST')=>{
+  const result=await write('/api/skills'+path,{revision:skillState.revision,...data},method);
+  skillState.revision=result.revision??skillState.revision;
+  return result;
+};
+
+function tagged(row,text) {
+  const tag=document.createElement('span');
+  tag.className='skill-tag';
+  tag.textContent=text;
+  row.append(tag);
+}
+
+function renderSkills() {
+  const list=element('skill-list');
+  const vendor=element('skill-vendor').value,words=element('skill-filter').value.trim().toLowerCase().split(/\s+/);
+  list.replaceChildren();
+  for(const [key,label] of Object.entries(skillState.vendors)) {
+    const items=skillState.skills.filter(item=>item.vendor===key&&(!vendor||vendor===key)&&
+      words.every(word=>`${item.name} ${item.description}`.toLowerCase().includes(word)));
+    if(!items.length)continue;
+    const title=document.createElement('h2');
+    title.textContent=`${label} (${items.length})`;
+    list.append(title);
+    for(const item of items) {
+      const row=document.createElement('button');
+      row.className='skill-row';
+      row.dataset.on=String(item.on);
+      const text=document.createElement('span');
+      text.className='grow';
+      const name=document.createElement('strong'),about=document.createElement('small');
+      name.textContent=item.name;
+      about.textContent=item.description;
+      text.append(name,about);
+      row.append(text);
+      if(item.state)tagged(row,{new:'New, not applied',changed:'Changed, not applied',removed:'Removed, not applied'}[item.state]);
+      if(!item.on)tagged(row,'Off');
+      if(item.edited)tagged(row,'Edited');
+      row.onclick=()=>skillRun(()=>openSkill(item.name));
+      list.append(row);
+    }
+  }
+  if(!list.childElementCount)list.textContent='No matching skills.';
+}
+
+async function loadSkills() {
+  skillState=await api('/api/skills');
+  const vendor=element('skill-vendor').value;
+  const used=Object.entries(skillState.vendors).filter(([key])=>skillState.skills.some(item=>item.vendor===key));
+  choices('skill-vendor',Object.fromEntries(used),used.some(([key])=>key===vendor)?vendor:'','All vendors');
+  const editing=skillState.editing,on=skillState.skills.filter(item=>item.on&&item.state!=='removed').length;
+  element('skill-add').hidden=element('skill-versions').hidden=!editing;
+  element('skill-note').textContent=`Skills tell the research agent what to check for each kind of question. ${on} are on. `+
+    (editing?'Changes stay a draft until you select Apply, and then affect everyone\'s next question.':'Only the administrator can change them.');
+  element('skill-pending').hidden=!skillState.pending;
+  element('skill-pending-text').textContent=`${skillState.pending} ${skillState.pending===1?'change':'changes'} not applied yet`;
+  renderVendors();
+  renderSkills();
+}
+
+function renderVendors() {
+  const list=element('vendor-switches').querySelector('div');
+  list.replaceChildren();
+  for(const [key,on] of Object.entries(skillState.answers)) {
+    const label=document.createElement('label'),box=document.createElement('input');
+    label.className='toggle';
+    box.type='checkbox';
+    box.checked=on;
+    box.disabled=!skillState.editing||key==='azure';
+    box.onchange=()=>skillRun(async()=>{
+      try { await skillWrite('/vendor',{vendor:key,on:box.checked}); }
+      finally { await loadSkills(); }
+      skillStatus('Draft saved. Select Apply to use it.');
+    });
+    label.append(box,skillState.vendors[key]);
+    list.append(label);
+  }
+}
+
+function closeSkill() {
+  skillShown=null;
+  element('skill-page').hidden=true;
+  element('skill-browse').hidden=element('vendor-switches').hidden=element('skill-list').hidden=false;
+}
+
+function skillMarkdown(target,source) {
+  target.replaceChildren();
+  target.dir='auto';
+  try { renderMarkdown(target,lexer(source),(parent,value)=>parent.append(value)); }
+  catch { target.replaceChildren(source); target.style.whiteSpace='pre-wrap'; }
+}
+
+function skillLines(before,after) {
+  const a=before.split('\n'),b=after.split('\n');
+  const table=Array.from({length:a.length+1},()=>new Uint16Array(b.length+1));
+  for(let i=a.length-1;i>=0;i--)for(let j=b.length-1;j>=0;j--)
+    table[i][j]=a[i]===b[j]?table[i+1][j+1]+1:Math.max(table[i+1][j],table[i][j+1]);
+  const rows=[];
+  let i=0,j=0;
+  while(i<a.length||j<b.length) {
+    if(i<a.length&&j<b.length&&a[i]===b[j]) { rows.push(['',a[i++]]); j++; }
+    else if(j<b.length&&(i===a.length||table[i][j+1]>table[i+1][j]))rows.push(['ins',b[j++]]);
+    else rows.push(['del',a[i++]]);
+  }
+  return rows;
+}
+
+function showDifference() {
+  const target=element('skill-diff');
+  const flat=text=>text?`${text.description}\n\n${text.instructions}`:'';
+  target.replaceChildren();
+  for(const [kind,line] of skillLines(flat(skillShown.applied),flat(skillShown.state==='removed'?null:skillShown.text))) {
+    const row=document.createElement(kind||'div');
+    row.textContent=(kind==='ins'?'+ ':kind==='del'?'- ':'  ')+line;
+    target.append(row);
+  }
+}
+
+function skillButton(label,action,primary=false) {
+  const button=document.createElement('button');
+  button.textContent=label;
+  if(primary)button.className='primary';
+  button.onclick=action;
+  element('skill-actions').append(button);
+}
+
+async function changeSkill(action,data={}) {
+  const name=skillShown.name;
+  await skillWrite('/'+encodeURIComponent(name),{action,...data},'PUT');
+  await loadSkills();
+  if(!skillState.skills.some(item=>item.name===name))return closeSkill();
+  await openSkill(name);
+}
+
+async function openSkill(name,note='') {
+  const [found]=await Promise.all([api('/api/skills/'+encodeURIComponent(name)),loadMarkdown()]);
+  const listed=skillState.skills.find(item=>item.name===name);
+  skillShown={...found,state:listed?.state};
+  showSkill(false);
+  element('skill-browse').hidden=element('vendor-switches').hidden=element('skill-list').hidden=true;
+  element('skill-page').hidden=false;
+  element('skills-view').scrollTop=0;
+  element('skill-name').focus({preventScroll:true});
+  skillStatus(note);
+}
+
+function showSkill(editing) {
+  const {name,text,source,state,on}=skillShown;
+  element('skill-name').textContent=name;
+  element('skill-meta').textContent=[skillState.vendors[text.vendor],skillShown.built_in?'Built in':'Added',on?'On':'Off',
+    skillShown.edited?'Edited':'',source?`From ${source.repository}, version ${source.commit.slice(0,7)}`:''].filter(Boolean).join(' / ');
+  element('skill-about').textContent=text.description;
+  element('skill-about').hidden=element('skill-text').hidden=editing;
+  element('skill-form').hidden=!editing;
+  const compare=Boolean(state)&&!editing&&skillShown.applied&&(state==='removed'||
+    ['description','instructions'].some(key=>skillShown.applied[key]!==text[key]));
+  element('skill-diff').hidden=true;
+  element('skill-actions').replaceChildren();
+  if(!editing)skillMarkdown(element('skill-text'),text.instructions);
+  if(!skillState.editing||editing)return;
+  if(compare)skillButton('Show changes',()=>{
+    const hidden=element('skill-diff').hidden;
+    if(hidden)showDifference();
+    element('skill-diff').hidden=!hidden;
+    element('skill-text').hidden=hidden;
+  });
+  if(state==='removed')return;
+  if(source)skillButton('Check for update',()=>skillRun(()=>updateSkill()));
+  skillButton(on?'Turn off':'Turn on',()=>skillRun(()=>changeSkill(on?'off':'on')));
+  if(skillShown.built_in) {
+    if(skillShown.edited||skillShown.original.instructions!==text.instructions)
+      skillButton('Restore original',()=>{if(confirm(`Restore the original text of ${name}?`))skillRun(()=>changeSkill('restore'));});
+  } else skillButton('Remove',()=>{if(confirm(`Remove ${name}?`))skillRun(()=>changeSkill('remove'));});
+  skillButton('Edit',()=>editSkill(),true);
+}
+
+function editSkill() {
+  choices('skill-edit-vendor',skillState.vendors,skillShown.text.vendor);
+  element('skill-description').value=skillShown.text.description;
+  element('skill-instructions').value=skillShown.text.instructions;
+  showSkill(true);
+  element('skill-description').focus();
+}
+
+function skillEdited() {
+  return !element('skill-form').hidden&&(element('skill-description').value!==skillShown.text.description||
+    element('skill-instructions').value!==skillShown.text.instructions||element('skill-edit-vendor').value!==skillShown.text.vendor);
+}
+const leaveSkill=()=>!skillEdited()||confirm('Discard your unsaved text?');
+
+element('skill-form').onsubmit=event=>{
+  event.preventDefault();
+  skillRun(()=>changeSkill('save',{vendor:element('skill-edit-vendor').value,description:element('skill-description').value,
+    instructions:element('skill-instructions').value}).then(()=>skillStatus('Draft saved. Select Apply to use it.')));
+};
+element('skill-cancel').onclick=()=>{
+  if(!leaveSkill())return;
+  if(skillShown.created)closeSkill();else showSkill(false);
+  skillStatus('');
+};
+element('skill-back').onclick=()=>{if(leaveSkill()){closeSkill();skillStatus('');}};
+element('skill-vendor').onchange=element('skill-filter').oninput=renderSkills;
+element('skill-apply').onclick=()=>skillRun(async()=>{
+  if(!leaveSkill())return skillStatus('');
+  const {version}=await skillWrite('/apply');
+  closeSkill();
+  await loadSkills();
+  skillStatus(`Applied as version ${version}. New questions use it within a few seconds.`);
+});
+element('skill-discard').onclick=()=>{
+  if(!confirm('Discard every change that is not applied?'))return;
+  skillRun(async()=>{await skillWrite('/discard');closeSkill();await loadSkills();skillStatus('Changes discarded.');});
+};
+
+async function skillGithub(route) {
+  let response;
+  try {
+    response=await fetch('https://api.github.com/repos/'+route,{headers:{Accept:'application/vnd.github+json'},credentials:'omit',
+      redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(30000)});
+  } catch { throw new FolderProblem('Could not reach GitHub. Check your connection and try again.'); }
+  if(!response.ok)throw new FolderProblem([403,429].includes(response.status)?'GitHub reached its hourly limit. Try again later.':
+    'GitHub could not find that public repository.');
+  return response.json();
+}
+
+function removedNote({commands,sections,lines,shortened}) {
+  const parts=[];
+  if(commands)parts.push(`${commands} command or code ${commands===1?'block':'blocks'}`);
+  if(sections.length)parts.push(`${sections.length} tool ${sections.length===1?'section':'sections'}`);
+  if(lines)parts.push(`${lines} ${lines===1?'line':'lines'} about tools, files or private identifiers`);
+  return (parts.length?`Left out ${parts.join(', ')}, because this agent only does research. `:'')+
+    (shortened?'The text was too long and was shortened. ':'')+'Review it, then select Apply.';
+}
+
+async function importSkill(source,vendor,name='') {
+  const added=await skillWrite('/import',{...source,vendor,name});
+  if(skillDialog.open)skillDialog.close();
+  await loadSkills();
+  await openSkill(added.name,removedNote(added.removed));
+}
+
+async function updateSkill() {
+  const {repository,path,commit}=skillShown.source;
+  const [latest]=await skillGithub(`${repository}/commits?path=${encodeURIComponent(path)}&per_page=1`);
+  if(!latest)throw new FolderProblem('The original file was moved or deleted. Your copy still works.');
+  const [current]=await skillGithub(`${repository}/commits?path=${encodeURIComponent(path)}&sha=${commit}&per_page=1`);
+  if(latest.sha===current?.sha)return skillStatus('This is the latest version.');
+  if(skillShown.edited&&!confirm('The update replaces your edits to this skill. Continue?'))return skillStatus('');
+  await importSkill({repository,path,commit:latest.sha},skillShown.text.vendor,skillShown.name);
+}
+
+function renderFoundSkills() {
+  const word=element('skill-found-filter').value.trim().toLowerCase();
+  const list=element('skill-found');
+  list.replaceChildren();
+  for(const path of skillFound.paths.filter(path=>path.toLowerCase().includes(word)).slice(0,300)) {
+    const row=document.createElement('button');
+    row.type='button';
+    row.className='skill-row';
+    const text=document.createElement('span'),name=document.createElement('strong'),folder=document.createElement('small');
+    name.textContent=path.split('/').at(-2)||skillFound.repository;
+    folder.textContent=path;
+    text.append(name,folder);
+    row.append(text);
+    row.onclick=()=>skillRun(()=>importSkill({repository:skillFound.repository,commit:skillFound.commit,path},element('skill-source-vendor').value));
+    list.append(row);
+  }
+}
+
+element('skill-add').onclick=()=>{
+  choices('skill-source-vendor',skillState.vendors,'azure');
+  element('skill-repository').value=skillRepositories.azure;
+  element('skill-new-name').value='';
+  element('skill-found').replaceChildren();
+  element('skill-found-filter').hidden=true;
+  skillDialog.showModal();
+  skillStatus('');
+};
+element('skill-source-vendor').onchange=()=>{element('skill-repository').value=skillRepositories[element('skill-source-vendor').value];};
+element('skill-dialog-close').onclick=()=>skillDialog.close();
+element('skill-found-filter').oninput=renderFoundSkills;
+element('skill-github').onsubmit=event=>{
+  event.preventDefault();
+  skillRun(async()=>{
+    const repository=element('skill-repository').value.trim().replace(/^https:\/\/github\.com\//,'').replace(/(\.git)?\/*$/,'').split('/').slice(0,2).join('/');
+    if(!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repository))throw new FolderProblem('Use a repository such as microsoft/azure-skills.');
+    const [head]=await skillGithub(repository+'/commits?per_page=1');
+    const {tree,truncated}=await skillGithub(`${repository}/git/trees/${head.sha}?recursive=1`);
+    const paths=tree.filter(item=>item.type==='blob'&&/(^|\/)SKILL\.md$/.test(item.path)).map(item=>item.path).sort();
+    skillFound={repository,commit:head.sha,paths};
+    element('skill-found-filter').hidden=!paths.length;
+    element('skill-found-filter').value='';
+    renderFoundSkills();
+    skillStatus(paths.length?`${paths.length} skills found${truncated?', and GitHub did not list them all':''}. Select one to add it to your draft.`:'No SKILL.md files in that repository.',!paths.length);
+  });
+};
+element('skill-new').onsubmit=event=>{
+  event.preventDefault();
+  const name=element('skill-new-name').value.trim();
+  if(skillState.skills.some(item=>item.name===name))return skillStatus('That name is already used.',true);
+  skillDialog.close();
+  const text={vendor:'general',description:'',instructions:''};
+  skillShown={name,text,applied:null,original:null,built_in:false,on:true,edited:false,created:true};
+  element('skill-browse').hidden=element('vendor-switches').hidden=element('skill-list').hidden=true;
+  element('skill-page').hidden=false;
+  editSkill();
+  skillStatus('');
+};
+element('skill-history-close').onclick=()=>skillHistory.close();
+element('skill-versions').onclick=()=>skillRun(async()=>{
+  const {versions}=await api('/api/skills/versions');
+  const list=element('skill-history-list');
+  list.replaceChildren();
+  for(const item of [...versions,{version:0}]) {
+    const row=document.createElement('div');
+    row.className='skill-row';
+    const text=document.createElement('span'),title=document.createElement('strong'),detail=document.createElement('small');
+    text.className='grow';
+    title.textContent=item.version?`Version ${item.version}${item.version===skillState.version?' (in use)':''}`:'Original skills';
+    detail.textContent=item.version?[new Date(item.applied*1000).toLocaleString(),item.name,
+      item.restored!==undefined?`restored from version ${item.restored}`:''].filter(Boolean).join(' / '):'As installed, without any changes';
+    text.append(title,detail);
+    row.append(text);
+    if(item.version!==skillState.version) {
+      const use=document.createElement('button');
+      use.textContent='Use this version';
+      use.onclick=()=>{
+        if(!confirm('Use this version for everyone now? Changes that are not applied are discarded.'))return;
+        skillHistory.close();
+        skillRun(async()=>{
+          const {version}=await skillWrite(`/versions/${item.version}/restore`);
+          closeSkill();
+          await loadSkills();
+          skillStatus(`Applied as version ${version}.`);
+        });
+      };
+      row.append(use);
+    }
+    list.append(row);
+  }
+  skillStatus('');
+  skillHistory.showModal();
+});
+element('skills-tab').onclick=()=>run(async()=>{
+  if(active)return message('Finish or cancel the current question first.');
+  closeSkill();
+  skillStatus('');
+  await loadSkills();
+  element('turns').replaceChildren();
+  showView('skills');
   message('');
 });
 element('knowledge-tab').onclick=()=>run(async()=>{
   if(active)return message('Finish or cancel the current question first.');
   await loadCatalog();
   element('turns').replaceChildren();
-  showView(false);
+  showView('knowledge');
   message('');
 });
 questionBox.onkeydown=event=>{
@@ -4162,7 +4657,7 @@ async function askSource(source) {
   pdf.checked=true;
   selectionChanged();
   closeSetup();
-  showView(true);
+  showView('ask');
   element('question').value=draft;
   element('question').focus();
   chatStatus(`${source.name} is ready.`);

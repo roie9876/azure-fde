@@ -32,7 +32,7 @@ async def body(request):
         raise HTTPException(422, 'Expected a JSON question.') from None
 
 
-def prepare(payload):
+def prepare(payload, kind=solo_web.PublicSiteQuestion):
     if not isinstance(payload, dict):
         raise HTTPException(422, 'Expected a public Azure question.')
     fields = payload.copy()
@@ -44,7 +44,7 @@ def prepare(payload):
             raise HTTPException(422, 'Attachments are not enabled.')
         attachments = solo_web.pop_attachments(fields)
     try:
-        data = solo_web.PublicSiteQuestion.model_validate(fields)
+        data = kind.model_validate(fields)
     except (ValidationError, RecursionError):
         raise HTTPException(422, 'Invalid pilot question or context.') from None
     if not data.public_metered or data.request_review:
@@ -52,7 +52,7 @@ def prepare(payload):
     question, links = solo_web.question_references(data.question)
     public_question(question)
     guides = local_skills.catalog({})
-    if any(not guides.get(name, {}).get('editable') for name in data.skill_edits):
+    if kind is solo_web.PublicSiteQuestion and any(not guides.get(name, {}).get('editable') for name in data.skill_edits):
         raise HTTPException(422, 'Unsupported skill edit.')
     return data.model_copy(update={'question': question}), links, attachments
 
@@ -68,12 +68,13 @@ async def rehearsal(payload, checkpoint, publish):
 
 
 class Research:
-    def __init__(self, model, *, layout=None):
+    def __init__(self, model, *, layout=None, kind=solo_web.PublicSiteQuestion):
         self.model = model
+        self.kind = kind
         self.layout = layout
 
     async def __call__(self, payload, checkpoint, publish, *, design=True):
-        data, links, attachments = prepare(payload)
+        data, links, attachments = prepare(payload, self.kind)
         trace = solo.RunTrace()
         start = monotonic()
         pending = asyncio.Queue()
@@ -127,7 +128,7 @@ class Research:
                     result = await agent.run(model, data.question, context=data.context, focused=True, web=False,
                                              trace=trace, progress=progress, include_topology=data.include_topology,
                                              skill_edits=data.skill_edits, attachment=attachments, reference_urls=links, job=job,
-                                             design=design)
+                                             design=design, vendors=getattr(data, 'vendors', None))
                 solo.check_access()
                 if not result.get('out_of_scope'):
                     prior, = focused.follow_up(data.question, result)

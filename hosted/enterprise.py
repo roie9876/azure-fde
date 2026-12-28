@@ -19,9 +19,11 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace import SpanKind, StatusCode
 
-from fde import learn
+from fde import vendors
 from fde.runtime import ANSWER_MODELS, FOUNDRY_SCOPE, RESEARCH_PHASES, SourceError, public_question
+from fde.skills import overlay
 from research import focused, solo, topology
+from research.solo_web import EnterpriseQuestion
 from research.runner import JOB_SECONDS, Research, body, prepare
 
 
@@ -42,7 +44,7 @@ def earlier_turns(turns):
 
 
 def public_request(data):
-    if (not isinstance(data, dict) or not {'public_question'} <= data.keys() <= {'public_question', 'earlier'}
+    if (not isinstance(data, dict) or not {'public_question'} <= data.keys() <= {'public_question', 'earlier', 'skills', 'vendors'}
             or not isinstance(data['public_question'], str) or not 1 <= len(data['public_question'].strip()) <= 4000):
         raise ValueError('Expected one public question.')
     question = data['public_question'].strip()
@@ -50,7 +52,14 @@ def public_request(data):
     payload = dict(question=question, public_metered=True, include_topology=True)
     if 'earlier' in data:
         payload['context'] = earlier_turns(data['earlier'])
-    prepare(payload)
+    if 'skills' in data:
+        payload['skill_edits'] = {name: item.model_dump() if item else None for name, item in overlay(data['skills']).items()}
+    payload['vendors'] = ['azure']
+    if 'vendors' in data:
+        if not isinstance(data['vendors'], list) or 'azure' not in data['vendors'] or not set(data['vendors']) <= vendors.PREFIXES.keys():
+            raise ValueError('Unknown vendor.')
+        payload['vendors'] = [vendor for vendor in vendors.PREFIXES if vendor in data['vendors']]
+    prepare(payload, EnterpriseQuestion)
     return payload
 
 
@@ -66,7 +75,7 @@ def public_result(result):
         raise ValueError('Missing public references.')
     passages = []
     for ref, item in result['citations'].items():
-        if (not re.fullmatch(r'MS\d+:P\d+', ref) or not learn.is_guide_url(item['url'])
+        if (not vendors.is_source(ref, item['url'])
                 or not item['quote'].strip() or not item['title'].strip()):
             raise ValueError('Unverified public reference.')
         passages.append(dict(ref=ref, title=item['title'], url=item['url'], quote=item['quote']))
@@ -92,6 +101,8 @@ def run_details(output, timeline):
     details['timings'] = [dict(stage=row['stage'], ms=row['ms']) for row in output.get('timings', [])
                           if isinstance(row, dict) and re.fullmatch('[a-z_]{1,40}', str(row.get('stage', '')))
                           and type(row.get('ms')) in (float, int)]
+    details['skills'] = list(dict.fromkeys(step['skill'] for step in output.get('activity', [])
+                                           if isinstance(step, dict) and isinstance(step.get('skill'), str)))[:24]
     return details
 
 
@@ -143,8 +154,7 @@ async def measured_research(run, payload, tracer, updates=None):
             if isinstance(evidence, dict):
                 saved.clear()
                 saved.update({ref: item for ref, item in evidence.items()
-                              if isinstance(ref, str) and re.fullmatch(r'MS\d+:P\d+', ref)
-                              and isinstance(item, dict) and learn.is_guide_url(item.get('url') or '')
+                              if isinstance(ref, str) and isinstance(item, dict) and vendors.is_source(ref, item.get('url'))
                               and item.get('title') and item.get('quote')})
             return
         if (event.get('type') != 'progress' or event.get('step') not in RESEARCH_PHASES
@@ -284,7 +294,7 @@ def create_agent(run=None):
             span.end()
             return result
 
-        run = Research(SimpleNamespace(name=deployment, client=SimpleNamespace(responses=SimpleNamespace(create=create))))
+        run = Research(SimpleNamespace(name=deployment, client=SimpleNamespace(responses=SimpleNamespace(create=create))), kind=EnterpriseQuestion)
         upstream = server.router.lifespan_context
 
         @asynccontextmanager

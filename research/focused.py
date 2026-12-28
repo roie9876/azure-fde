@@ -7,7 +7,8 @@ from typing import Annotated
 
 from pydantic import Field, TypeAdapter
 
-from fde.runtime import SourceError, public_question
+from fde.runtime import SourceError, shareable
+from fde.vendors import SOURCE
 from research import reader, solo, solo_flexible
 from research.fde_public import inline_text
 
@@ -61,14 +62,13 @@ PublicContext = Annotated[list[PriorTurn], Field(max_length=4)]
 def recall_text(text):
     """Keep parameter notation from tripping the identifier guard on a subsequent turn."""
     text = re.sub(r'(?<=[(,`])@([A-Za-z_][A-Za-z_0-9]{0,127})(?=[),`;\s]|$)', r'\1', text)
-    public_question(text)
-    return text
+    return shareable(text)
 
 
 def follow_up(question, result):
     try:
         if result.get('design') and result.get('prior_answers'):
-            answers = [dict(row, answer=recall_text(row['answer'])) for row in result['prior_answers']]
+            answers = [dict(row, answer=text) for row in result['prior_answers'] if (text := recall_text(row['answer']).strip())]
         else:
             answers = solo_flexible.public_chunks(recall_text(result.get('text', '')), limit=RECALL_CHUNKS)
         return [PriorTurn(question=question, answers=answers)]
@@ -119,7 +119,7 @@ def describe(tools):
     for name in ('search_docs', 'read_doc', 'search_web'):
         if name in tools:
             tools[name]['parameters']['properties']['keep'] = dict(
-                type='array', items=dict(type='string', pattern=r'^MS[1-9]\d{0,3}:P[1-9]\d{0,5}$'),
+                type='array', items=dict(type='string', pattern=rf'^{SOURCE}[1-9]\d{{0,3}}:P[1-9]\d{{0,5}}$'),
                 maxItems=12, uniqueItems=True, description='Already read passage IDs to keep in context.')
 
 

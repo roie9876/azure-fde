@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from urllib.parse import urljoin, urlsplit
 
-from fde import learn, references, topics
+from fde import learn, references, topics, vendor_prices, vendors
 from fde.model import ModelUnavailable
 from fde.runtime import public_question
 
@@ -20,11 +20,12 @@ MAX_DOCUMENT_CHARS = 512_000
 RELATED_LIMIT = 4
 GUIDE_LINK = re.compile(r'(?<!!)\[([^\[\]\n]{1,120})\]\(((?:https://learn\.microsoft\.com/)?'
                         r'[A-Za-z0-9_./-]{1,360}(?:\?[^\s()#]{1,100})?)(?:#[\w-]+)?\)')
+VENDOR_LINK = re.compile(r'(?<!!)\[([^\[\]\n]{1,120})\]\(([^)\s]{1,400})\)')
 
 
 def terms(text):
     return {learn._singular(word) for word in re.findall(r'[a-z0-9]{2,}', topics.split_identifiers(text).casefold())
-            if word not in {'in', 'of', 'on', 'for', 'to', 'and', 'the', 'with', 'per', 'azure', 'microsoft'}}
+            if word not in {'in', 'of', 'on', 'for', 'to', 'and', 'the', 'with', 'per', 'azure', 'microsoft', 'aws', 'amazon'}}
 
 
 def title_focus(topic):
@@ -45,7 +46,14 @@ def linked_collections(base, text):
             yield url.rsplit('/', 1)[0] + '/'
 
 
-def passages(markdown, *, linked=None, base=''):
+def vendor_links(vendor, line, base):
+    for label, href in VENDOR_LINK.findall(line):
+        url = vendors.clean_url(vendor, urljoin(base, href))
+        if url and url != base:
+            yield url, label
+
+
+def passages(markdown, *, linked=None, base='', vendor='azure'):
     """Keep section and table context separate from the exact text used as proof."""
     headings = []
     fence = None
@@ -62,7 +70,13 @@ def passages(markdown, *, linked=None, base=''):
             headings.append((depth, heading[2][:200]))
             continue
         if linked is not None and not fence and len(linked) < 500:
-            for label, href in GUIDE_LINK.findall(line):
+            if vendor != 'azure':
+                for url, label in vendor_links(vendor, line, base):
+                    linked.setdefault(url, label)
+                links = ()
+            else:
+                links = GUIDE_LINK.findall(line)
+            for label, href in links:
                 if href.startswith('//'):
                     continue
                 joined = urljoin(base, href)
@@ -217,14 +231,16 @@ class Reader:
             variants.insert(1, learn.LIMITS_QUERY)
         return tuple(dict.fromkeys(variants))[:5]
 
-    def register(self, pages):
+    def register(self, pages, vendor='azure'):
         self.check()
         choices = {}
+        prefix = vendors.PREFIXES[vendor]
         for url, title in pages:
-            if not url or not learn.is_guide_url(url) or ('?' in url and not self.focused):
+            official = learn.is_guide_url(url or '') if vendor == 'azure' else vendors.clean_url(vendor, url or '') == url
+            if not url or not official or ('?' in url and not self.focused):
                 continue
             if url not in self.ids:
-                source = f'MS{len(self.ids) + 1}'
+                source = f'{prefix}{sum(vendors.vendor_of(key) == vendor for key in self.documents) + 1}'
                 self.ids[url] = source
                 self.documents[source] = Document(title[:200], url)
             source = self.ids[url]
@@ -251,6 +267,44 @@ class Reader:
         pages = await learn.discover_articles(self.session, queries, priority=priority, prefer_guides=True,
                                               lookup=self.cached_matches if self.focused else None)
         return self.register((url, title) for url, (title, _) in pages.items())
+
+    async def search_vendor(self, vendor, topic):
+        """Other vendors' own documentation search, with only words those vendors publish."""
+        self.check()
+        public_question(topic)
+        key = (vendor, vendors.public_terms(topic))
+        async with self.query_locks[key]:
+            if key not in self.query_results:
+                learn._attempt('vendor_search')
+                self.query_results[key] = await vendors.search(self.client, vendor, topic)
+        query, pages = self.query_results[key]
+        self.check()
+        return query, self.register(pages, vendor)
+
+    async def prices(self, vendor, service, region, focus):
+        """Matching rows of a vendor's public price list, as citable passages."""
+        self.check()
+        for value in (service, region, focus):
+            public_question(value)
+        learn._attempt('price_list')
+        found = await vendor_prices.lookup(self.client, vendor, service, region, focus)
+        self.check()
+        if isinstance(found, dict):
+            return found
+        title, url, rows = found
+        if not rows:
+            return dict(notice='No matching price. Use other words from the vendor price list, or fewer.')
+        key = ('prices', vendor, title, focus)
+        if key not in self.ids:
+            # The Azure price list keeps the external label; 9000 leaves room for the external pages the session numbers itself.
+            source = (f"EXT{9001 + sum(item.startswith('EXT') for item in self.documents)}" if vendor == 'azure' else
+                      f'{vendors.PREFIXES[vendor]}{sum(vendors.vendor_of(item) == vendor for item in self.documents) + 1}')
+            self.ids[key] = source
+            self.documents[source] = Document(title, url, rows=[(title, row) for row in rows])
+        source = self.ids[key]
+        passages = {f'{source}:P{number}': dict(header=header, quote=quote) for number, (header, quote) in enumerate(self.documents[source].rows, 1)}
+        self.evidence.update({ref: dict(title=title, url=url, **row) for ref, row in passages.items()})
+        return dict(source=source, title=title, passages=passages)
 
     def unopened_guides(self, topics):
         if len(self.opened) >= self.document_limit:
@@ -337,15 +391,20 @@ class Reader:
                 if len(self.opened) >= self.document_limit:
                     return dict(notice='Document limit reached. Revisit an open source or state the gap.')
                 self.opened.add(source)
-                text, _ = await learn.fetch_markdown(self.session, document.url, self.client)
+                vendor = vendors.vendor_of(source)
+                if vendor == 'azure':
+                    text, _ = await learn.fetch_markdown(self.session, document.url, self.client)
+                else:
+                    learn._attempt('markdown_fetch')
+                    text = await vendors.fetch(self.client, vendor, document.url)
                 self.check()
                 if not text or len(text) > MAX_DOCUMENT_CHARS:
                     return dict(notice='No readable document. Try another source.')
-                document.rows = list(passages(text, linked=document.links if self.focused else None, base=document.url))
+                document.rows = list(passages(text, linked=document.links if self.focused else None, base=document.url, vendor=vendor))
         packet = document.window(source, focus, offset, self.context, multiple=self.focused)
         if self.focused and document.links:
             opened = {self.documents[key].url for key in self.opened}
-            related = self.register(document.related(focus, self.context, opened))['matches']
+            related = self.register(document.related(focus, self.context, opened), vendors.vendor_of(source))['matches']
             if related:
                 packet['related'] = related
         for ref, passage in packet['passages'].items():

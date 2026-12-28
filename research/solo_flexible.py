@@ -10,6 +10,7 @@ from pydantic import TypeAdapter
 
 from fde.model import ModelUnavailable
 from fde.runtime import SourceError, public_question
+from fde.vendors import SOURCE
 from research import editor_design, fde_public, solo
 
 
@@ -53,7 +54,7 @@ def describe_tools(tools):
 
 def public_chunks(text, *, limit=8):
     public_question(text)
-    text = re.sub(r'\b(?:MS|EXT)\d+(?=\])|\b[A-Z]+\d+:P\d+\b', '', text)
+    text = re.sub(rf'\b(?:{SOURCE}|EXT)\d+(?=\])|\b[A-Z]+\d+:P\d+\b', '', text)
     text = re.sub(r'\[[,;\s]*\]', '', text).strip()
     chunks = textwrap.wrap(text, width=480, replace_whitespace=False, break_on_hyphens=False)
     if len(chunks) > limit:

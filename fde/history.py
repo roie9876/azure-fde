@@ -29,8 +29,8 @@ def row_key(value):
 
 
 class TableRows:
-    def __init__(self, store):
-        self.store = store
+    def __init__(self, store, table=TABLE):
+        self.store, self.table = store, table
 
     def request(self, method, route, **options):
         try:
@@ -39,7 +39,7 @@ class TableRows:
             raise IngestionError('history_unavailable') from None
 
     def route(self, partition, row):
-        return f"{TABLE}(PartitionKey='{row_key(partition)}',RowKey='{row_key(row)}')"
+        return f"{self.table}(PartitionKey='{row_key(partition)}',RowKey='{row_key(row)}')"
 
     def put(self, partition, row, fields):
         entity = dict(PartitionKey=partition, RowKey=row, **fields)
@@ -72,7 +72,7 @@ class TableRows:
         if select:
             params['$select'] = ','.join(select)
         while True:
-            response = self.request('GET', TABLE + '()', params=params)
+            response = self.request('GET', self.table + '()', params=params)
             if response.status_code != 200:
                 raise IngestionError('history_unavailable')
             yield from response.json()['value']

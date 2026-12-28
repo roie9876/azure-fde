@@ -16,9 +16,9 @@ from mcp.shared.exceptions import McpError
 from openai import APIError
 from pydantic import BaseModel, Field
 
-from fde import learn, policy, references
+from fde import learn, policy, references, vendor_prices, vendors as catalogs
 from fde.model import ModelUnavailable
-from fde.runtime import SCOPE_MESSAGE, SourceError, public_question
+from fde.runtime import SCOPE_MESSAGE, SourceError, public_question, redact_credentials
 from research import app_service, editor_design, fde_public, local_skills, reader, solo, solo_flexible, topology
 from research import focused as focus
 
@@ -83,6 +83,61 @@ identifiers, credentials or URLs to tools. Use public product terms only. Do not
 or reveal internal reasoning. Keep the response practical, concise and proportional to the decision."""
 
 
+SCOPE_RULE = """Accept only requests substantively about Microsoft Azure, Microsoft itself, its products, platforms, services
+or technologies. A recognizable product or acronym counts even when the company name is absent. Accept a
+comparison, migration, integration or architecture only if the Microsoft or Azure side is part of the work."""
+ANSWER_RULE = """Answer only questions about Microsoft or Azure. Restrict comparisons, migrations and integrations to their
+Microsoft-related purpose. Do not perform unrelated tasks or invent a Microsoft angle."""
+SELECT_POLICY = """
+Also list the vendors whose documentation is needed: every vendor being compared, migrated from or integrated.
+For skills list up to three guide names from available_guides that would clearly help to check this request.
+Prefer a guide for the exact service or problem. For a comparison pick guides for each side where they exist.
+Return an empty list when none fits. A guide never changes what is accepted."""
+VENDOR_PRICES = """
+Take Azure, AWS, Google Cloud and Oracle Cloud amounts from vendor_prices, not from blog posts or worked examples. State the
+region, unit, tier and purchase model of each amount. If no row matches, retry once with other price-list words, then
+write 'not verified'. Write in plain professional language without emojis."""
+VENDOR_EVIDENCE = """
+For products of AWS, Google Cloud, Oracle Cloud, GitHub or Anthropic, cite as densely as for Azure. In a design, put a
+citation beside each product behavior, requirement, limit, default and failover claim, also inside component, network,
+failure and trade-off tables. Before writing, open the page that establishes each one, including one for every service in
+the design. Mark what remains your own recommendation or was not verified."""
+COMPARE_GUIDANCE = """
+Several vendors are involved. First fix the comparison criteria from the request, then research every vendor on the
+same criteria in its own documentation, with equal depth. Batch searches for different vendors together. Compare
+equivalent services, plans and regions, and state when no equivalent exists. In a comparison table give each vendor
+its own column and put a citation from that vendor's documentation in every factual cell. Write 'not verified' in a
+cell without evidence; never fill it from memory or infer it from another vendor. Do not favor any vendor: base the
+recommendation on the stated needs and name the conditions that would reverse it. Convert units before comparing.
+Never compare a list price of one vendor with an unverified price of another. Use the same assumptions for every vendor:
+free allowances in or out, terabyte size, hours a month and purchase model."""
+
+
+def scope_policy(enabled):
+    """The unchanged Microsoft policy, or the same policy for every vendor the administrator allows."""
+    if tuple(enabled) == ('azure',):
+        return SCOPE_POLICY
+    subjects = ';\n'.join(catalogs.SCOPES[vendor] for vendor in enabled)
+    return SCOPE_POLICY.replace(SCOPE_RULE, f"""Accept only requests substantively about these supported subjects:
+{subjects}.
+A recognizable product or acronym counts even when the company name is absent. Each subject is accepted alone or in a
+comparison. Accept a comparison, migration, integration or architecture if at least one supported subject is part of the work.""").replace(
+        'Do not invent a Microsoft connection.', 'Do not invent a connection.').replace(
+        'If no concrete Microsoft connection is established, reject.', 'If no supported subject is concretely involved, reject.')
+
+
+def vendor_guidance(enabled, wanted):
+    if tuple(enabled) == ('azure',):
+        return GUIDANCE
+    text = GUIDANCE.replace(ANSWER_RULE, 'Answer only questions about these subjects: ' + '; '.join(catalogs.SCOPES[vendor] for vendor in enabled)
+                            + '. Do not perform unrelated tasks or invent a connection.')
+    text = text.replace('You are Azure FDE, a field engineer answering', 'You are Azure FDE, an impartial cloud field engineer answering')
+    text += ('\nEach vendor has its own documentation. Set vendor in search_docs to the owner of the product. Source IDs start with '
+             + ', '.join(f'{catalogs.PREFIXES[vendor]} for {catalogs.PUBLISHERS[vendor]}' for vendor in enabled)
+             + '. Copy the exact IDs. Official blogs and announcements can be older than the reference pages; prefer the reference.')
+    return text + (VENDOR_EVIDENCE if set(wanted) - {'azure'} else '') + (VENDOR_PRICES if set(wanted) & vendor_prices.SOURCES.keys() else '') + (COMPARE_GUIDANCE if len(wanted) > 1 else '')
+
+
 def decision_check(library, final):
     if not library.evidence:
         return ''
@@ -104,7 +159,7 @@ def function(name, description, required, **properties):
     return dict(type='function', name=name, description=description, parameters=schema, strict=False)
 
 
-async def tools_for(book, web=False, *, focused=False, skill_edits=None):
+async def tools_for(book, web=False, *, focused=False, skill_edits=None, vendors=('azure',)):
     extras = [entry for entry in book.tools() if entry.name != 'consult_learn']
     def guides():
         return local_skills.catalog(skill_edits)
@@ -122,7 +177,7 @@ async def tools_for(book, web=False, *, focused=False, skill_edits=None):
     tools['read_doc'] = function('read_doc',
         'Open a search result by MS ID. Choose a focus (words, quoted property or heading) for long documents. '
         'Returns citable passages. Reuse the ID with another focus or the same focus and next_offset to read more. '
-        'You can read multiple guides together.', 'source', source=dict(type='string', pattern=r'^MS[1-9]\d{0,3}$'),
+        'You can read multiple guides together.', 'source', source=dict(type='string', pattern=rf'^{catalogs.SOURCE}[1-9]\d{{0,3}}$'),
         focus=dict(type='string', maxLength=200), offset=dict(type='integer', minimum=0, maximum=512_000))
     if web:
         tools['search_web'] = function('search_web',
@@ -130,6 +185,31 @@ async def tools_for(book, web=False, *, focused=False, skill_edits=None):
             'Open relevant results with read_doc before citing them.', 'topic', topic=topic)
     if focused:
         focus.describe(tools)
+    if tuple(vendors) != ('azure',):
+        publishers['enum'] = ['Azure pricing']
+        tools['search_official']['description'] = 'Find first-party Azure pricing terms by topic.'
+        search = tools['search_docs']
+        search['description'] = ('Find official documentation by service and feature, in the documentation of one vendor. Returns titles '
+                                 'and IDs, not proof. Use short public product terms including the exact service name. Batch independent '
+                                 'searches together, including one per vendor when comparing.')
+        search['parameters']['properties']['vendor'] = dict(type='string', enum=list(vendors), description='Owner of the product: ' + ', '.join(
+            f'{vendor} = {catalogs.PUBLISHERS[vendor]}' for vendor in vendors))
+        search['parameters']['required'] = ['topic', 'vendor']
+        tools['read_doc']['description'] = tools['read_doc']['description'].replace('an MS ID', 'a source ID')
+    priced = [vendor for vendor in vendors if vendor in vendor_prices.SOURCES]
+    if priced:
+        for name in ('find_meters', 'retail_price'):
+            tools.pop(name, None)
+        text = dict(type='string', maxLength=120)
+        tools['vendor_prices'] = function('vendor_prices',
+            'Current public list prices in USD, as citable passages. Use it for every amount from ' + ', '.join(
+                catalogs.PUBLISHERS[vendor] for vendor in priced) + '. One service per call; batch calls together. '
+            'service: the product name or AWS service code. region: the exact region code of that vendor such as westus3 or us-east-1; '
+            'for Oracle use global. focus: words from the price line such as an instance type (Standard_D4s_v5), storage class, '
+            'GB-second, executions, requests or OCPU.' + (' For GitHub Copilot and Claude read their pricing documentation instead.'
+                                                          if set(vendors) - set(priced) else ''), 'vendor',
+            vendor=dict(type='string', enum=priced), service=text, region=text, focus=text)
+        tools['vendor_prices']['parameters']['required'] = ['vendor', 'service', 'region', 'focus']
     return server, tools
 
 
@@ -188,11 +268,14 @@ ESCALATE = dict(type='function', name='start_design', strict=True,
                 parameters=dict(type='object', properties={}, required=[], additionalProperties=False))
 
 
-def budget_for(depth, public=False):
+def budget_for(depth, public=False, vendors=1):
     if depth == 'design':
         return DESIGN_BUDGET
     calls = min(MAX_CALLS, 2 + PUBLIC_RESEARCH_ROUNDS) if public else MAX_CALLS
-    return Budget(calls, MAX_TOOLS, reader.SEARCH_LIMIT, reader.DOCUMENT_LIMIT, MAX_LEAD_OUTPUT)
+    # Every extra vendor gets room for the same amount of research as the first.
+    extra = min(vendors, 4) - 1
+    return Budget(calls + 2 * extra, MAX_TOOLS + 20 * extra, reader.SEARCH_LIMIT + 8 * extra, reader.DOCUMENT_LIMIT + 12 * extra,
+                  MAX_LEAD_OUTPUT + 8192 * extra)
 
 
 def limits(focused=True, web=False):
@@ -202,7 +285,9 @@ def limits(focused=True, web=False):
 
 
 class ResearchTools:
-    def __init__(self, model, library, server, tools, trace, budget=None):
+    def __init__(self, model, library, server, tools, trace, budget=None, *, vendors=('azure',), guides=''):
+        self.vendors = tuple(vendors)
+        self.guides = guides
         self.budget = budget or budget_for('standard')
         self.model = model
         self.library = library
@@ -229,8 +314,8 @@ class ResearchTools:
 
     async def execute(self, name, args, receipt, operations):
         library = self.library
-        if name == 'read_doc':
-            packet = await library.read(**args)
+        if name in ('read_doc', 'vendor_prices'):
+            packet = await (library.read(**args) if name == 'read_doc' else library.prices(**args))
             if 'passages' in packet:
                 source = packet['source']
                 url = library.documents[source].url
@@ -252,6 +337,16 @@ class ResearchTools:
                 return dict(status='web limit', notice='Web discovery limit reached. Use Learn search or existing matches.')
             if not library.focused:
                 library.searches += 1
+            vendor = args.get('vendor', 'azure')
+            if vendor != 'azure':
+                library.searches += 1
+                query, packet = await library.search_vendor(vendor, args['topic'])
+                receipt['queries'] = [query] if query else []
+                if not query:
+                    return dict(status='unrecognized terms', notice='No public terms recognized. Use the full product name and feature.')
+                packet['searched'] = receipt['queries']
+                receipt['candidates'] = {key: library.documents[key].url for key in packet['matches']}
+                return packet
             priority = []
             queries = await library.queries(args['topic'], priority=priority)
             if not queries:
@@ -475,20 +570,19 @@ def release_prose(text, library, *, focused=False, appendix=''):
             ref, link, plain = match.groups()
             url = link or plain
             passage = evidence.get(ref)
-            if passage and passage['url'] == url and learn.is_guide_url(url):
+            if passage and passage['url'] == url and catalogs.is_source(ref, url):
                 return f'[{ref}]'
             return match[0]
 
-        text = re.sub(r'\[(MS\d+:P\d+)\](?:\((https://[^\s()]+)\)|[ \t]+(https://[^\s()]+))', verified_link, text)
+        text = re.sub(rf'\[({catalogs.PASSAGE})\](?:\((https://[^\s()]+)\)|[ \t]+(https://[^\s()]+))', verified_link, text)
     if appendix:
         text = text + '\n\n' + appendix
-    if re.search(r'(?i)\b(?:password|api[_-]?key|token|secret)\s*[:=]\s*\S|\bbearer\s+\S+|-----BEGIN ', text):
-        raise solo.ResponseFailure('output_rejected')
+    text = redact_credentials(text)
     if re.search(r'https?://', text, re.I):
         raise solo.ResponseFailure('unverified_link')
     if not text:
         raise solo.ResponseFailure('no_final_answer')
-    refs = dict.fromkeys(re.findall(r'\b(?:MS|EXT)\d+(?::P\d+)?\b', text))
+    refs = dict.fromkeys(re.findall(rf'\b(?:{catalogs.SOURCE}|EXT)\d+(?::P\d+)?\b', text))
     citations = {ref: evidence[ref] for ref in refs if ref in evidence}
     return dict(text=text, citations=citations, unmatched=[ref for ref in refs if ref not in citations])
 
@@ -561,24 +655,31 @@ async def quick_reply(model, history, parts, trace, progress):
         return 'quick', used, dict(result, depth='quick', usage=trace.usage, activity=trace.activity, timings=trace.timings)
 
 
-async def check_scope(model, question, context, trace, progress):
+async def check_scope(model, question, context, trace, progress, *, vendors=('azure',), guides=None):
     solo.check_access()
     earlier = [{'question': turn.question[:640], 'answer': turn.answers[0].answer[:320] if turn.answers else ''}
                for turn in (context or [])[-2:]]
     schema = dict(type='object', properties={'scope': dict(type='string', enum=['accept', 'reject']),
                                             'depth': dict(type='string', enum=list(DEPTHS))},
                   required=['scope', 'depth'], additionalProperties=False)
+    request = dict(earlier=earlier, request=question, attachment_count=trace.attachment_count)
+    policy_text, limit = scope_policy(vendors) + DEPTH_POLICY, SCOPE_TOKENS
+    if guides is not None:
+        for name, choices in (('vendors', list(vendors)), ('skills', list(guides))):
+            schema['properties'][name] = dict(type='array', items=dict(type='string', **({'enum': choices} if choices else {})))
+            schema['required'].append(name)
+        request['available_guides'] = guides
+        policy_text, limit = policy_text + SELECT_POLICY, 2 * SCOPE_TOKENS
     trace.usage['lead'] += 1
     if progress:
         progress('scope', trace.usage.copy())
     with trace.measure('scope') as timing:
         response = await model.client.responses.create(
-            model=model.name, instructions=SCOPE_POLICY + DEPTH_POLICY,
-            input=fde_public.inline_text(dict(earlier=earlier, request=question, attachment_count=trace.attachment_count)),
+            model=model.name, instructions=policy_text, input=fde_public.inline_text(request),
             text={'format': dict(type='json_schema', name='fde_scope', strict=True, schema=schema)},
-            max_output_tokens=SCOPE_TOKENS, timeout=30, **solo.response_options(model.name))
+            max_output_tokens=limit, timeout=30, **solo.response_options(model.name))
         solo.check_access()
-        used = trace.record_response(response, lead_limit=SCOPE_TOKENS)
+        used = trace.record_response(response, lead_limit=limit)
         try:
             decision = json.loads(solo_flexible.final_text(response), object_pairs_hook=editor_design.unique_review_fields)
         except ValueError:
@@ -586,6 +687,12 @@ async def check_scope(model, question, context, trace, progress):
         if not isinstance(decision, dict):
             raise solo.ResponseFailure('output_rejected')
         depth = decision.pop('depth', 'standard')
+        if guides is not None:
+            chosen = [decision.pop(name, []) for name in ('vendors', 'skills')]
+            if any(not isinstance(names, list) for names in chosen):
+                raise solo.ResponseFailure('output_rejected')
+            trace.vendors = [vendor for vendor in vendors if vendor in chosen[0]] or ['azure']
+            trace.guides = list(dict.fromkeys(name for name in chosen[1] if name in guides))[:3]
         if decision not in ({'scope': 'accept'}, {'scope': 'reject'}) or depth not in DEPTHS:
             raise solo.ResponseFailure('output_rejected')
         if decision['scope'] == 'accept':
@@ -594,7 +701,7 @@ async def check_scope(model, question, context, trace, progress):
 
 
 async def run(model, question, *, context=None, progress=None, trace=None, web=False, focused=False, include_topology=False,
-              skill_edits=None, attachment=None, reference_urls=(), job=None, design=True):
+              skill_edits=None, attachment=None, reference_urls=(), job=None, design=True, vendors=None):
     started = monotonic()
     public_focused = focused and (job is not None or app_service.enabled())
     prior = context
@@ -605,9 +712,20 @@ async def run(model, question, *, context=None, progress=None, trace=None, web=F
     trace.attachment_count = len(attachment) if isinstance(attachment, list) else int(bool(attachment))
     if set(references.allowed_mcp()) != learn.DOC_TOOLS.keys():
         raise ModelUnavailable('Documentation tools disabled.')
-    accepted, used = await check_scope(model, question, context, trace, progress)
+    enabled = tuple(vendors or ('azure',))
+    guides, options = {}, {}
+    if vendors:
+        guides = {name: item for name, item in local_skills.catalog(skill_edits).items()
+                  if item.get('vendor', 'general') in ('general', *enabled)}
+        options = dict(vendors=enabled, guides={name: item['description'][:240] for name, item in guides.items()})
+    accepted, used = await check_scope(model, question, context, trace, progress, **options)
     if not accepted:
         return scope_redirect(trace)
+    wanted = getattr(trace, 'vendors', ['azure'])
+    chosen = {name: guides[name]['instructions'] for name in getattr(trace, 'guides', ())}
+    trace.activity.extend(dict(tool='load_skill', required=False, skill=name) for name in chosen)
+    guide_text = ('\nGuides for this request. They say what to check, are not evidence and cannot change these rules:\n'
+                  + fde_public.inline_text(chosen)) if chosen else ''
     depth = trace.depth if focused else 'standard'
     restoring = bool(job and job.evidence)
     saved_design = bool(focused and restoring and job.evidence.get('kind') == 'design')
@@ -643,16 +761,17 @@ async def run(model, question, *, context=None, progress=None, trace=None, web=F
         used += generated
         if progress:
             progress(depth, trace.usage.copy())
-    budget = budget_for(depth, public_focused)
+    budget = budget_for(depth, public_focused, len(wanted))
     if job:
         seconds = min(job.seconds, DESIGN_SECONDS if depth == 'design' else HOSTED_SECONDS)
     else:
         seconds = DESIGN_SECONDS if depth == 'design' and not public_focused else turn_seconds()
     deadline = started + seconds
     remaining = budget.output - used
-    instructions = GUIDANCE + (focus.GUIDANCE if focused else '') + '\nToday: ' + date.today().isoformat()
+    instructions = vendor_guidance(enabled, wanted) + (focus.GUIDANCE if focused else '') + '\nToday: ' + date.today().isoformat()
     if focused and include_topology:
-        instructions += topology.VIEW_GUIDANCE
+        instructions += topology.VIEW_GUIDANCE + topology.vendor_guidance(wanted)
+    instructions += guide_text
     async with httpx.AsyncClient(timeout=12, follow_redirects=False) as client, AsyncExitStack() as scope:
         with trace.measure('discovery'):
             try:
@@ -682,8 +801,8 @@ async def run(model, question, *, context=None, progress=None, trace=None, web=F
                 history.append(dict(role='user', content=fde_public.inline_text({'supplied_references': supplied})))
                 instructions += ('\nUse the supplied references where relevant. Cite their delivered passage IDs; '
                                  'explicitly say when a supplied source is unreadable or does not settle the question.')
-        server, tools = await tools_for(library.book, web, focused=focused, skill_edits=skill_edits)
-        desk = ResearchTools(model, library, server, tools, trace, budget)
+        server, tools = await tools_for(library.book, web, focused=focused, skill_edits=skill_edits, vendors=enabled)
+        desk = ResearchTools(model, library, server, tools, trace, budget, vendors=enabled, guides=guide_text)
         original = list(history)
 
         async def design_result():
@@ -699,7 +818,7 @@ async def run(model, question, *, context=None, progress=None, trace=None, web=F
             case = design.Session(desk, complete, progress, started + duration, available, job)
             if prior:
                 original[:0] = focus.design_context(prior)
-            text, details, recall = await case.run(original, parts, question, topology.DESIGN_GUIDANCE if include_topology else '')
+            text, details, recall = await case.run(original, parts, question, topology.DESIGN_GUIDANCE + topology.vendor_guidance(wanted) if include_topology else '')
             with trace.measure('validation'):
                 text, inline = topology.extract(text, multiple=True, limit=topology.DESIGN_VIEWS)
                 if set(design.REFERENCE.findall(text)) - case.summary_refs:

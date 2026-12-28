@@ -154,7 +154,7 @@ async def read_learn(topic):
             return await dialogue.LearnReader(session, client)(topic)
 
 
-async def hosted_research(client, credential, account, public_question, *, progress=None, traceparent=None, earlier=()):
+async def hosted_research(client, credential, account, public_question, *, progress=None, traceparent=None, earlier=(), skills=None, vendors=None):
     from httpx_sse import aconnect_sse
 
     endpoint = (f'https://{account}.services.ai.azure.com/api/projects/fde-enterprise'
@@ -165,7 +165,9 @@ async def hosted_research(client, credential, account, public_question, *, progr
         headers['traceparent'] = traceparent
     async with aconnect_sse(client, 'POST', endpoint, params={'api-version':'v1'},
                             headers=headers,
-                            json={'public_question':public_question, **({'earlier':list(earlier)} if earlier else {})},
+                            json={'public_question':public_question, **({'earlier':list(earlier)} if earlier else {}),
+                                  **({'skills':skills} if skills else {}),
+                                  **({'vendors':vendors} if vendors else {})},
                             follow_redirects=False) as stream:
         stream.response.raise_for_status()
         async for event in stream.aiter_sse():
@@ -243,6 +245,7 @@ def create_gateway():
     from .graph_checks import approved_graphs, approved_handoffs
     from .graph_reader import GraphReader
     from .model import AzureModel
+    from .skill_store import TABLE as SKILLS_TABLE, SkillStore
 
     auth = settings('gateway')
     interactive = os.getenv('FDE_INTERACTIVE_DEPLOYMENT', SMALL_MODEL)
@@ -288,8 +291,9 @@ def create_gateway():
     history = None
     if days := os.getenv('FDE_CHAT_DAYS'):
         history = History(TableRows(catalog.store), catalog.installation, days=int(days))
+    skills = SkillStore(TableRows(catalog.store, SKILLS_TABLE), catalog.installation)
     chat = dialogue.Dialogue(library, learn=read_learn, model=model, collections=catalog, research=research,
-                             image_reader=library.question_images, recorder=recorder, record_text=record_text, history=history)
+                             image_reader=library.question_images, recorder=recorder, record_text=record_text, history=history, skills=skills)
     stack.push_async_callback(chat.close)
     operations = [('maintenance', library.maintain, 5)]
     if history:

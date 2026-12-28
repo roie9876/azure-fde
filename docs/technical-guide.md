@@ -7,6 +7,7 @@ For the plain-language overview, start with the [README](../README.md).
 - [Permissions](#permissions)
 - [Shared libraries](#shared-libraries)
 - [Search methods](#search-methods)
+- [Skills and other vendors](#skills-and-other-vendors)
 - [Privacy and network](#privacy-and-network)
 - [Settings](#settings)
 - [Update an installation](#update-an-installation)
@@ -25,6 +26,7 @@ flowchart LR
     Web -->|chat model| Foundry
     Web -->|public questions and earlier public turns| Agent["Research agent<br/>Foundry Hosted Agent"]
     Agent --> Learn[Microsoft Learn]
+    Agent -->|public product terms| Vendors["Other vendors' documentation<br/>and public price lists"]
     Agent -->|chat model| Foundry
 ```
 
@@ -116,6 +118,27 @@ A short model call picks one method per question. **Source activity > Search met
 
 Agentic is also the fallback. [Graphs](../fde/graphs.py) use the Azure AI Search `2026-11-01-preview` API, are built per published version and never block ordinary search. Topic graphs need at least eight passages. Entity graphs use extra model tokens and are on only with public storage, because the search service must read the storage account. A library with both graphs uses four of the 15 indexes in the Basic tier.
 
+## Skills and other vendors
+
+A skill is a short text guide that tells the research agent what to check. It can't run code or add tools. The first step of a question picks the vendors involved and up to three skills.
+
+- **Bundled skills** come from [our own guides](../fde/research_skills.json) and from [official repositories](../fde/vendor_skills.json) of Microsoft, AWS, Google, Oracle and Anthropic, at fixed commits.
+- **Changes** stay in a draft until the administrator applies them. The last 30 applied versions can be restored. They are kept in the `FdeSources` table, so there is no extra Azure resource.
+- **Import from GitHub** reads one public `SKILL.md` at a fixed commit. Read imported text before you apply it, because it influences answers.
+- **Vendor switches** decide which vendors people may ask about. Azure is always on.
+
+[vendors.py](../fde/vendors.py) searches and reads each vendor's own documentation, and a citation is accepted only if its address belongs to that vendor. [vendor_prices.py](../fde/vendor_prices.py) reads public list prices:
+
+| Vendor | Source | Limits |
+| --- | --- | --- |
+| Azure | Azure Retail Prices API | Pay-as-you-go |
+| AWS | AWS price list files | On demand |
+| Google Cloud | Its pricing pages, per region | Services in the list in that file. Other pages are read as documentation |
+| Oracle Cloud | Oracle price list API | One worldwide price list |
+| GitHub Copilot, Claude | Their documentation | |
+
+Discounts, taxes and negotiated prices are never included. In diagrams, services of other vendors have a label with the vendor's name instead of an icon. The draw.io file uses draw.io's own AWS shapes where one exists.
+
 ## Privacy and network
 
 - The website, search and Foundry have public HTTPS endpoints protected by Entra ID. With private storage, documents are reachable only through the virtual network.
@@ -124,6 +147,7 @@ Agentic is also the fallback. [Graphs](../fde/graphs.py) use the Azure AI Search
 - **Application Insights** is on for both web apps and the research agent. It keeps request results by route, service events, timings, steps and errors without the text, file names or user names. With `recordConversations` set to `Yes` it also records questions and answers in clear text, for anyone who can read the resource, regardless of library permissions and even after a chat is deleted. `FDE_TRACE_ENTERPRISE_TURNS` on the website and on the agent must match.
 - `FDE_FILE_SCAN_MODE=pilot` means uploads aren't scanned. Only use trusted files.
 - Downloaded answers and exported PDFs are ordinary files outside the app's access control.
+- Searches in other vendors' documentation contain only words from a [fixed list of public product terms](../fde/vendor_terms.txt), never the question itself. Turn a vendor off on the **Skills** page to stop its use.
 - You can add up to three public article links to a question. The website fetches them without your sign-in. Never paste private or signed links.
 
 ## Settings

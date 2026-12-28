@@ -24,6 +24,8 @@ function widest(rows) {
   return Math.ceil(Math.max(...rows.map(row=>metrics.measureText(row).width)));
 }
 
+const vendors={aws:['AWS','#B35900'],google:['GCP','#1A67D2'],oracle:['OCI','#A33B26'],github:['GitHub','#24292F'],anthropic:['Claude','#A4502F']};
+
 export async function layout(topology,vertical=false) {
   const root={id:'root',children:[],edges:[],layoutOptions:{'elk.algorithm':'layered',
     'elk.direction':vertical?'DOWN':'RIGHT','elk.hierarchyHandling':'INCLUDE_CHILDREN',
@@ -48,7 +50,7 @@ export async function layout(topology,vertical=false) {
     if(node.subnet)parent=boundary(parent,'subnet',node.subnet);
     const rows=lines(node.label,156,16);
     const width=Math.max(parent.minChildWidth||0,vertical?190:124,widest(rows)+(vertical?72:16));
-    const item={id:'n'+nodes.size,kind:node.kind,label:node.label,rows,stacked:!vertical,width,
+    const item={id:'n'+nodes.size,kind:node.kind,vendor:node.vendor,label:node.label,rows,stacked:!vertical,width,
       height:vertical?Math.max(64,rows.length*20+16):rows.length*20+72};
     nodes.set(node.id,item); parent.children.push(item);
   }
@@ -142,8 +144,13 @@ function paint(graph,title,assets) {
   for(const item of items.filter(item=>!item.children)) {
     const node=shape(picture,'g',{transform:`translate(${item.left},${item.top})`,class:'component'});
     shape(node,'rect',{width:item.width,height:item.height,rx:7,fill:'var(--cp-surface)',stroke:'var(--cp-border-strong)'});
-    const known=Object.hasOwn(assets,item.kind);
-    if(known) {
+    const badge=Object.hasOwn(vendors,item.vendor||'')?vendors[item.vendor]:null;
+    const known=badge||Object.hasOwn(assets,item.kind);
+    if(badge) {
+      const x=item.stacked?item.width/2-24:8,y=item.stacked?14:item.height/2-14;
+      shape(node,'rect',{x,y,width:48,height:28,rx:5,fill:badge[1],class:'vendor-badge'});
+      label(node,[badge[0]],x+24,y+14,12,'#FFFFFF','middle');
+    } else if(known) {
       shape(node,'image',{href:`/fde-azure2/${encodeURIComponent(item.kind)}.svg`,width:48,height:48,
         x:item.stacked?item.width/2-24:8,y:item.stacked?8:item.height/2-24,preserveAspectRatio:'xMidYMid meet'});
     }
@@ -183,7 +190,8 @@ function drawPage(xml,graph,title,assets,index) {
   element(root,'mxCell',{id:0}); element(root,'mxCell',{id:1,parent:0});
   for(const item of [...graph.positions.values()].slice(1)) {
     const group=item.type==='vnet'||item.type==='subnet';
-    const image=Object.hasOwn(assets,item.kind)?assets[item.kind]:null;
+    const badge=Object.hasOwn(vendors,item.vendor||'')?vendors[item.vendor]:null;
+    const image=!badge&&Object.hasOwn(assets,item.kind)?assets[item.kind]:null;
     let style='html=0;whiteSpace=wrap;rounded=1;arcSize=8;fontSize=13;fontStyle=1;';
     if(group) {
       style+='align=left;verticalAlign=top;spacing=10;connectable=0;';
@@ -193,10 +201,18 @@ function drawPage(xml,graph,title,assets,index) {
       if(image) {
         style+=`shape=label;image=img/lib/azure2/${image}.svg;imageWidth=48;imageHeight=48;imageAspect=1;spacing=6;`;
         style+=item.stacked?'imageAlign=center;imageVerticalAlign=top;spacingTop=54;':'imageAlign=left;align=left;spacingLeft=56;';
-      }
+      } else if(badge)style+=item.stacked?'verticalAlign=middle;spacingTop=54;':'align=left;spacingLeft=56;';
     }
     const cell=element(root,'mxCell',{id:item.id,parent:item.parentId==='root'?'1':item.parentId,vertex:1,value:item.label,style});
     element(cell,'mxGeometry',{as:'geometry',x:item.x,y:item.y,width:item.width,height:item.height});
+    if(badge) {
+      const icon=assets[item.kind]?.startsWith('mxgraph.')?assets[item.kind]:null;
+      const mark=element(root,'mxCell',{id:item.id+'-vendor',parent:item.id,vertex:1,value:icon?'':badge[0],
+        style:icon?`sketch=0;outlineConnect=0;fillColor=${badge[1]};strokeColor=#FFFFFF;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=${icon};`:
+          `rounded=1;fillColor=${badge[1]};strokeColor=none;fontColor=#FFFFFF;fontStyle=1;fontSize=11;`});
+      const size=icon?40:28;
+      element(mark,'mxGeometry',{as:'geometry',x:item.stacked?item.width/2-(icon?20:24):8,y:item.stacked?8:item.height/2-size/2,width:icon?40:48,height:size});
+    }
   }
   const colors={traffic:'#0078D4',data:'#00897B',control:'#F57C00',blocked:'#C62828',contains:'#52616B'};
   for(const edge of graph.edges) {
