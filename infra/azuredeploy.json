@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "7703001518783685945"
+      "templateHash": "4526716380278685740"
     },
     "name": "Azure FDE",
     "description": "Creates every Azure resource Azure FDE needs and installs the app. Sign-in is switched on afterwards with one command."
@@ -61,13 +61,33 @@
         "description": "Where AI models may process your text. DataZoneStandard stays inside the EU or US data zone of the chosen region where one exists. GlobalStandard can use any Azure region."
       }
     },
+    "answerModel": {
+      "type": "string",
+      "defaultValue": "gpt-6.3-astra",
+      "allowedValues": [
+        "gpt-6.3-astra",
+        "gpt-5.4-mini"
+      ],
+      "metadata": {
+        "description": "Model that writes the answers. gpt-6.3-astra gives the best answers. gpt-5.4-mini costs about a tenth as much per question and makes more mistakes."
+      }
+    },
+    "answerCapacity": {
+      "type": "int",
+      "defaultValue": 300,
+      "minValue": 30,
+      "maxValue": 1000,
+      "metadata": {
+        "description": "Speed limit of gpt-6.3-astra, in thousands of tokens per minute. This is a ceiling, not a charge."
+      }
+    },
     "chatCapacity": {
       "type": "int",
       "defaultValue": 100,
       "minValue": 30,
       "maxValue": 1000,
       "metadata": {
-        "description": "Speed limit of the chat model, in thousands of tokens per minute. This is a ceiling, not a charge."
+        "description": "Speed limit of gpt-5.4-mini, which also reads documents and plans searches, in thousands of tokens per minute. This is a ceiling, not a charge."
       }
     },
     "embeddingCapacity": {
@@ -286,6 +306,27 @@
         "foundry"
       ]
     },
+    "answers": {
+      "condition": "[equals(parameters('answerModel'), 'gpt-6.3-astra')]",
+      "type": "Microsoft.CognitiveServices/accounts/deployments",
+      "apiVersion": "2025-06-01",
+      "name": "[format('{0}/{1}', format('ai-fdek-{0}', variables('suffix')), 'gpt-6.3-astra')]",
+      "sku": {
+        "name": "[parameters('modelProcessing')]",
+        "capacity": "[parameters('answerCapacity')]"
+      },
+      "properties": {
+        "model": {
+          "format": "OpenAI",
+          "name": "gpt-6.3-astra",
+          "version": "2026-12-11"
+        }
+      },
+      "dependsOn": [
+        "embedding",
+        "foundry"
+      ]
+    },
     "logs": {
       "type": "Microsoft.OperationalInsights/workspaces",
       "apiVersion": "2025-02-01",
@@ -394,7 +435,7 @@
         "httpsOnly": true,
         "clientAffinityEnabled": false,
         "virtualNetworkSubnetId": "[if(variables('isPrivate'), reference('network').outputs.appsSubnet.value, null())]",
-        "siteConfig": "[union(variables('siteDefaults'), createObject('healthCheckPath', '/healthz', 'appSettings', map(items(union(createObject('FDE_SETUP_PENDING', '1', 'FDE_ENABLE_KNOWLEDGE', '1', 'FDE_RUN_LIVE', '1', 'FDE_PILOT_LIVE', '0', 'FDE_AUTH_MODE', 'entra', 'FDE_INSTALLATION_SUFFIX', variables('suffix'), 'FDE_ENTRA_TENANT_ID', tenant().tenantId, 'FDE_MANAGED_IDENTITY', '1', 'FDE_LIBRARY_ACCOUNT', reference('library').outputs.config.value.account, 'FDE_LIBRARY_RESOURCE_ID', resourceId('Microsoft.Storage/storageAccounts', format('stfdelib{0}', variables('suffix'))), 'FDE_ORIGINALS_CONTAINER', reference('library').outputs.config.value.originals, 'FDE_ANALYSIS_CONTAINER', reference('library').outputs.config.value.analysis, 'FDE_SOURCE_CATALOG', reference('library').outputs.config.value.catalog, 'FDE_INGESTION_QUEUE', reference('library').outputs.config.value.queue, 'FDE_FILE_SCAN_MODE', 'pilot', 'FDE_ENTITY_GRAPHS', if(variables('isPrivate'), '0', '1'), 'FDE_IQ_SERVICE', format('srch-fde-{0}', variables('suffix')), 'FDE_ACCOUNT', format('ai-fdek-{0}', variables('suffix')), 'FDE_DEPLOYMENT', 'gpt-5.4-mini', 'FDE_ANALYSIS_DEPLOYMENT', 'gpt-5.4-mini', 'FDE_EMBEDDING_DEPLOYMENT', 'text-embedding-3-large', 'FDE_TRACE_PUBLIC_TURNS', '0', 'OTEL_SDK_DISABLED', 'true', 'OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT', 'false', 'SCM_DO_BUILD_DURING_DEPLOYMENT', 'true', 'ENABLE_ORYX_BUILD', 'true', 'ORYX_DISABLE_COMPRESSION', 'true'), createObject('FDE_ENTERPRISE_ROLE', 'gateway', 'FDE_INTERACTIVE_DEPLOYMENT', 'gpt-5.4-mini', 'FDE_IDENTITY_CLIENT_ID', reference('retrieval').outputs.clientId.value, 'FDE_CONFIG_CLIENT_ID', reference('configuration').outputs.clientId.value))), lambda('setting', createObject('name', lambdaVariables('setting').key, 'value', lambdaVariables('setting').value)))))]"
+        "siteConfig": "[union(variables('siteDefaults'), createObject('healthCheckPath', '/healthz', 'appSettings', map(items(union(createObject('FDE_SETUP_PENDING', '1', 'FDE_ENABLE_KNOWLEDGE', '1', 'FDE_RUN_LIVE', '1', 'FDE_PILOT_LIVE', '0', 'FDE_AUTH_MODE', 'entra', 'FDE_INSTALLATION_SUFFIX', variables('suffix'), 'FDE_ENTRA_TENANT_ID', tenant().tenantId, 'FDE_MANAGED_IDENTITY', '1', 'FDE_LIBRARY_ACCOUNT', reference('library').outputs.config.value.account, 'FDE_LIBRARY_RESOURCE_ID', resourceId('Microsoft.Storage/storageAccounts', format('stfdelib{0}', variables('suffix'))), 'FDE_ORIGINALS_CONTAINER', reference('library').outputs.config.value.originals, 'FDE_ANALYSIS_CONTAINER', reference('library').outputs.config.value.analysis, 'FDE_SOURCE_CATALOG', reference('library').outputs.config.value.catalog, 'FDE_INGESTION_QUEUE', reference('library').outputs.config.value.queue, 'FDE_FILE_SCAN_MODE', 'pilot', 'FDE_ENTITY_GRAPHS', if(variables('isPrivate'), '0', '1'), 'FDE_IQ_SERVICE', format('srch-fde-{0}', variables('suffix')), 'FDE_ACCOUNT', format('ai-fdek-{0}', variables('suffix')), 'FDE_DEPLOYMENT', 'gpt-5.4-mini', 'FDE_ANALYSIS_DEPLOYMENT', 'gpt-5.4-mini', 'FDE_EMBEDDING_DEPLOYMENT', 'text-embedding-3-large', 'FDE_TRACE_PUBLIC_TURNS', '0', 'OTEL_SDK_DISABLED', 'true', 'OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT', 'false', 'SCM_DO_BUILD_DURING_DEPLOYMENT', 'true', 'ENABLE_ORYX_BUILD', 'true', 'ORYX_DISABLE_COMPRESSION', 'true'), createObject('FDE_ENTERPRISE_ROLE', 'gateway', 'FDE_INTERACTIVE_DEPLOYMENT', parameters('answerModel'), 'FDE_IDENTITY_CLIENT_ID', reference('retrieval').outputs.clientId.value, 'FDE_CONFIG_CLIENT_ID', reference('configuration').outputs.clientId.value))), lambda('setting', createObject('name', lambdaVariables('setting').key, 'value', lambdaVariables('setting').value)))))]"
       },
       "dependsOn": [
         "access",
@@ -1266,8 +1307,8 @@
         }
       },
       "dependsOn": [
+        "answers",
         "configuration",
-        "embedding",
         "foundry",
         "ingestion",
         "retrieval",
@@ -1410,7 +1451,7 @@
         }
       },
       "dependsOn": [
-        "embedding",
+        "answers",
         "ingestion",
         "library",
         "retrieval"
@@ -1559,7 +1600,7 @@
         }
       },
       "dependsOn": [
-        "embedding",
+        "answers",
         "monitor"
       ]
     }

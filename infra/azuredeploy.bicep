@@ -22,7 +22,16 @@ param location string = 'swedencentral'
 @allowed(['DataZoneStandard', 'GlobalStandard'])
 param modelProcessing string = 'DataZoneStandard'
 
-@description('Speed limit of the chat model, in thousands of tokens per minute. This is a ceiling, not a charge.')
+@description('Model that writes the answers. gpt-6.3-astra gives the best answers. gpt-5.4-mini costs about a tenth as much per question and makes more mistakes.')
+@allowed(['gpt-6.3-astra', 'gpt-5.4-mini'])
+param answerModel string = 'gpt-6.3-astra'
+
+@description('Speed limit of gpt-6.3-astra, in thousands of tokens per minute. This is a ceiling, not a charge.')
+@minValue(30)
+@maxValue(1000)
+param answerCapacity int = 300
+
+@description('Speed limit of gpt-5.4-mini, which also reads documents and plans searches, in thousands of tokens per minute. This is a ceiling, not a charge.')
 @minValue(30)
 @maxValue(1000)
 param chatCapacity int = 100
@@ -160,6 +169,16 @@ resource embedding 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01'
   dependsOn: [chat]
 }
 
+resource answers 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = if (answerModel == 'gpt-6.3-astra') {
+  parent: foundry
+  name: 'gpt-6.3-astra'
+  sku: { name: modelProcessing, capacity: answerCapacity }
+  properties: {
+    model: { format: 'OpenAI', name: 'gpt-6.3-astra', version: '2026-12-11' }
+  }
+  dependsOn: [embedding]
+}
+
 module access './modules/knowledge-access.bicep' = {
   name: 'fde-access-${suffix}'
   params: {
@@ -170,7 +189,7 @@ module access './modules/knowledge-access.bicep' = {
     ingestionPrincipal: ingestion.outputs.principalId
     retrievalPrincipal: retrieval.outputs.principalId
   }
-  dependsOn: [embedding]
+  dependsOn: [answers]
 }
 
 module runtimeAccess './enterprise-runtime/modules/access.bicep' = {
@@ -181,7 +200,7 @@ module runtimeAccess './enterprise-runtime/modules/access.bicep' = {
     worker: ingestion.outputs.principalId
     delivery: ''
   }
-  dependsOn: [library, embedding]
+  dependsOn: [library, answers]
 }
 
 module graphs './enterprise-runtime/graphs.bicep' = {
@@ -214,7 +233,7 @@ resource monitor 'Microsoft.Insights/components@2020-02-02' = {
 module insights './enterprise-runtime/modules/research-monitor.bicep' = {
   name: 'fde-research-monitor-${suffix}'
   params: { monitorName: monitor.name }
-  dependsOn: [embedding]
+  dependsOn: [answers]
 }
 
 resource publishProject 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
@@ -287,7 +306,7 @@ var shared = {
 }
 var workspaceSettings = union(shared, {
   FDE_ENTERPRISE_ROLE: 'gateway'
-  FDE_INTERACTIVE_DEPLOYMENT: chat.name
+  FDE_INTERACTIVE_DEPLOYMENT: answerModel
   FDE_IDENTITY_CLIENT_ID: retrieval.outputs.clientId
   FDE_CONFIG_CLIENT_ID: configuration.outputs.clientId
 })

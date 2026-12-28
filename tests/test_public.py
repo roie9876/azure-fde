@@ -35,9 +35,18 @@ class Installer(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all('defaultValue' in item for item in parameters.values()))
         self.assertEqual(set(self.wizard['config']['basics']['location']['allowedValues']), set(parameters['location']['allowedValues']))
         elements = {item['name']: item for step in self.wizard['steps'] for item in step['elements']}
-        for name, parameter in [('processing', 'modelProcessing'), ('storage', 'storageNetwork'), ('size', 'appServiceSize')]:
+        for name, parameter in [('processing', 'modelProcessing'), ('storage', 'storageNetwork'), ('size', 'appServiceSize'),
+                                ('model', 'answerModel')]:
             offered = {item['value'] for item in elements[name]['constraints']['allowedValues']}
             self.assertLessEqual(offered, set(parameters[parameter]['allowedValues']))
+
+    def test_answers_use_the_best_model_by_default(self):
+        self.assertEqual(self.template['parameters']['answerModel']['defaultValue'], 'gpt-6.3-astra')
+        models = [item for item in resources(self.template) if item['type'] == 'Microsoft.CognitiveServices/accounts/deployments']
+        astra, = [item for item in models if item['properties']['model']['name'] == 'gpt-6.3-astra']
+        self.assertEqual(astra['condition'], "[equals(parameters('answerModel'), 'gpt-6.3-astra')]")
+        self.assertIn("'FDE_INTERACTIVE_DEPLOYMENT', parameters('answerModel')", json.dumps(self.template['variables'])
+                      + json.dumps(self.template['resources']))
 
     def test_services_use_sign_in_instead_of_keys(self):
         found = {}
@@ -125,6 +134,18 @@ class FinishSetup(unittest.TestCase):
             records[-1].update(status=3, status_text='pip failed')
             with self.assertRaises(setup.SetupError):
                 app.wait()
+
+    def test_research_agent_uses_the_chosen_model(self):
+        sent = []
+        agent = dict(versions=dict(latest=dict(status='active')), instance_identity=dict(principal_id='agent'))
+
+        class Azure:
+            def send(self, method, url, data=None, **options):
+                sent.append(data)
+                return agent
+
+        self.assertEqual(self.setup.research_agent(Azure(), 'account', b'zip', 'gpt-6.3-astra'), 'agent')
+        self.assertIn(b'"FDE_DEPLOYMENT": "gpt-6.3-astra"', sent[1])
 
     def test_settings_are_kept(self):
         calls = []

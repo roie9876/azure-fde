@@ -62,10 +62,12 @@ python3 finish-setup.py rg-azure-fde
 
 | Parameter | Default | Notes |
 | --- | --- | --- |
-| `location` | `swedencentral` | Limited to regions that offer Hosted Agents, Content Understanding and both models |
+| `location` | `swedencentral` | Limited to regions that offer Hosted Agents, Content Understanding and all three models |
 | `modelProcessing` | `DataZoneStandard` | `GlobalStandard` can process text in any Azure region |
 | `storageNetwork` | `Private` | `Public` removes the virtual network and private endpoints and enables entity graphs |
 | `appServiceSize` | `B1` | One plan for both apps |
+| `answerModel` | `gpt-6.3-astra` | Used by the website chat and the research agent. `gpt-5.4-mini` is the lower-cost choice and is always deployed for documents and search planning |
+| `answerCapacity` | `300` | Thousands of tokens per minute for `gpt-6.3-astra`, subject to quota |
 | `chatCapacity`, `embeddingCapacity` | `100` | Thousands of tokens per minute, subject to quota |
 
 ## Permissions
@@ -126,7 +128,7 @@ Set these as environment variables on the App Service apps.
 
 | Setting | Purpose |
 | --- | --- |
-| `FDE_INTERACTIVE_DEPLOYMENT` | Chat model for answers: `gpt-5.4-mini`, or `gpt-6.3-astra` if you deploy it under that name |
+| `FDE_INTERACTIVE_DEPLOYMENT` | Chat model for answers: `gpt-6.3-astra` or `gpt-5.4-mini`. The setup command gives the research agent the same model |
 | `FDE_ENTERPRISE_RESEARCH` | `1` when the research agent is installed |
 | `FDE_ENTITY_GRAPHS` | `1` builds entity graphs. Needs public storage |
 | `FDE_GROUP_PLATFORM_ID`, `FDE_GROUP_OPERATIONS_ID` | Groups for shared libraries |

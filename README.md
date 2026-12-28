@@ -59,7 +59,7 @@ Azure opens a short wizard:
 | Page | What to do |
 | --- | --- |
 | **Basics** | Pick your subscription. Under *Resource group* choose **Create new** and name it, for example `rg-azure-fde`. Pick the region closest to you. |
-| **Options** | Leave everything as it is, unless you have a reason to change it. |
+| **Options** | Leave everything as it is, unless you have a reason to change it. *Answer quality* picks the AI model: the best one costs more per question. |
 | **Review + create** | Press **Create** and wait until Azure says the deployment is complete. |
 
 ### Step 2: Install the app and switch on sign-in
@@ -101,7 +101,7 @@ Everything goes into the one resource group you picked in the wizard.
 | Azure resource | What it is for |
 | --- | --- |
 | **App Service plan** and two **web apps** | Run the website, and a background worker that reads new documents |
-| **Microsoft Foundry** account and project | Hosts the AI: a chat model (`gpt-5.4-mini`), a model that helps search (`text-embedding-3-large`), document reading and the Azure research agent |
+| **Microsoft Foundry** account and project | Hosts the AI: the model that writes answers (`gpt-6.3-astra`), a small model for reading documents and planning searches (`gpt-5.4-mini`), a model that helps search (`text-embedding-3-large`), document reading and the Azure research agent |
 | **Azure AI Search** (Basic) | Finds the right passages in your documents |
 | **Storage account** | Keeps your documents, their extracted text and the list of who may read them |
 | **Private network**: virtual network, 3 private endpoints, 3 DNS zones | Keeps the storage account off the public internet. Only with the *Private* option, which is the default. |
@@ -121,9 +121,10 @@ You pay Microsoft for the Azure resources. Azure FDE itself is free.
 | App Service, B1 | 13 a month |
 | Private network | 24 a month |
 | **Fixed total** | **About 111 a month**, or 87 with public storage |
-| Asking questions and reading documents | Extra, depends on use |
+| Answers with `gpt-6.3-astra` | Extra: 9.60 per million tokens read, 48 per million written |
+| Reading documents, or answers with `gpt-5.4-mini` | Extra: about a tenth of that |
 
-These are list prices for Sweden Central on 27 December 2026, without taxes or discounts. **The fixed part is charged even when nobody uses the site.** Set a [budget alert](https://learn.microsoft.com/azure/cost-management-billing/costs/tutorial-acm-create-budgets) if you plan to keep it.
+These are list prices for Sweden Central on 28 December 2026, without taxes or discounts. **The fixed part is charged even when nobody uses the site.** Set a [budget alert](https://learn.microsoft.com/azure/cost-management-billing/costs/tutorial-acm-create-budgets) if you plan to keep it.
 
 ## Remove everything
 
@@ -145,7 +146,7 @@ Azure FDE is a **pilot**, not a finished product.
 
 | What you see | What to do |
 | --- | --- |
-| The wizard says **quota** or **not enough capacity** | Go back, pick another region or website size, or lower the *AI speed limit*. New subscriptions often start with small limits. |
+| The wizard says **quota** or **not enough capacity** | Go back, pick another region or website size, or lower the *Answer speed limit* and *AI speed limit*. New subscriptions often start with small limits. |
 | The website shows an Azure placeholder, or says **One step left** | Step 2 hasn't been run yet, or hasn't finished. |
 | Step 2 says your account may not create app registrations | Ask someone with the **Application Administrator** role to run the same command. They also need Owner on the resource group. |
 | Step 2 says your organisation blocks public storage | Run the button again with the same resource group and region, and choose **Private**. |

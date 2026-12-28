@@ -64,6 +64,26 @@
             }
           },
           {
+            "name": "model",
+            "type": "Microsoft.Common.OptionsGroup",
+            "label": "Answer quality",
+            "defaultValue": "Best (gpt-6.3-astra)",
+            "toolTip": "The AI model that writes the answers. The lower-cost model charges about a tenth as much per question but makes more mistakes. A small model for reading documents is always installed.",
+            "constraints": {
+              "allowedValues": [
+                {
+                  "label": "Best (gpt-6.3-astra)",
+                  "value": "gpt-6.3-astra"
+                },
+                {
+                  "label": "Lower cost (gpt-5.4-mini)",
+                  "value": "gpt-5.4-mini"
+                }
+              ],
+              "required": true
+            }
+          },
+          {
             "name": "processing",
             "type": "Microsoft.Common.OptionsGroup",
             "label": "Where AI may process your text",
@@ -136,6 +156,21 @@
             }
           },
           {
+            "name": "answerSpeed",
+            "type": "Microsoft.Common.Slider",
+            "label": "Answer speed limit",
+            "min": 30,
+            "max": 300,
+            "subLabel": "thousand tokens per minute",
+            "defaultValue": 300,
+            "showStepMarkers": false,
+            "toolTip": "A ceiling, not a charge. Lower it if Azure reports not enough quota for gpt-6.3-astra. Low values make long answers slower.",
+            "visible": "[equals(steps('options').model, 'gpt-6.3-astra')]",
+            "constraints": {
+              "required": false
+            }
+          },
+          {
             "name": "speed",
             "type": "Microsoft.Common.Slider",
             "label": "AI speed limit",
@@ -162,6 +197,8 @@
     ],
     "outputs": {
       "location": "[location()]",
+      "answerModel": "[steps('options').model]",
+      "answerCapacity": "[coalesce(steps('options').answerSpeed, 300)]",
       "modelProcessing": "[steps('options').processing]",
       "storageNetwork": "[steps('options').storage]",
       "appServiceSize": "[steps('options').size]",
