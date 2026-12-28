@@ -263,10 +263,10 @@ class App:
             pause(10)
 
 
-def research_agent(azure, account, content, model):
+def research_agent(azure, account, content, model, record):
     base = f'https://{account}.services.ai.azure.com/api/projects/fde-enterprise/agents'
     settings = dict(FDE_AUTH_MODE='foundry-pilot', FDE_MANAGED_IDENTITY='1', FDE_PILOT_LIVE='1', FDE_RUN_LIVE='1', FDE_SCOPES='chat',
-                    FDE_PILOT_ATTACHMENTS='0', FDE_ENABLE_KNOWLEDGE='0', FDE_TRACE_PUBLIC_TURNS='0', FDE_TRACE_ENTERPRISE_TURNS='0',
+                    FDE_PILOT_ATTACHMENTS='0', FDE_ENABLE_KNOWLEDGE='0', FDE_TRACE_PUBLIC_TURNS='0', FDE_TRACE_ENTERPRISE_TURNS=record,
                     FDE_TRACE_METADATA='1', OTEL_SDK_DISABLED='false', OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT='false',
                     PYTHONNOUSERSITE='1', FDE_ACCOUNT=account, FDE_DEPLOYMENT=model)
     metadata = dict(description='Researches public Azure questions with Microsoft Learn sources.', definition=dict(
@@ -377,7 +377,8 @@ def main():
     chosen = azure.arm('POST', f'{web}{found["name"]}/config/appsettings/list', version='2024-11-01')['properties']
     try:
         identity = research_agent(azure, f'ai-fdek-{suffix}', package(args.packages, 'research-agent'),
-                                  chosen.get('FDE_INTERACTIVE_DEPLOYMENT', 'gpt-5.4-mini'))
+                                  chosen.get('FDE_INTERACTIVE_DEPLOYMENT', 'gpt-5.4-mini'),
+                                  chosen.get('FDE_TRACE_ENTERPRISE_TURNS', '0'))
         grant(azure, foundry, identity, '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd', 'ServicePrincipal')
         grant(azure, f'{group}/providers/Microsoft.Insights/components/appi-fdek-{suffix}', identity,
               '3913510d-42f4-4e42-8a64-420c390055eb', 'ServicePrincipal')

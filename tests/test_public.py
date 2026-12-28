@@ -37,7 +37,7 @@ class Installer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(self.wizard['config']['basics']['location']['allowedValues']), set(parameters['location']['allowedValues']))
         elements = {item['name']: item for step in self.wizard['steps'] for item in step['elements']}
         for name, parameter in [('processing', 'modelProcessing'), ('storage', 'storageNetwork'), ('size', 'appServiceSize'),
-                                ('model', 'answerModel')]:
+                                ('model', 'answerModel'), ('record', 'recordConversations')]:
             offered = {item['value'] for item in elements[name]['constraints']['allowedValues']}
             self.assertLessEqual(offered, set(parameters[parameter]['allowedValues']))
 
@@ -51,6 +51,14 @@ class Installer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tuple(self.template['variables']['answerVersions']), REPORT_MODELS)
         self.assertIn("'FDE_INTERACTIVE_DEPLOYMENT', parameters('answerModel')", json.dumps(self.template['variables'])
                       + json.dumps(self.template['resources']))
+
+    def test_recording_reaches_only_the_website(self):
+        self.assertEqual(self.template['parameters']['recordConversations']['defaultValue'], 'Yes')
+        sites = {item['properties']['siteConfig'] for item in resources(self.template) if item['type'] == 'Microsoft.Web/sites'}
+        recorded = [site for site in sites if "'FDE_TRACE_ENTERPRISE_TURNS', if(equals(parameters('recordConversations'), 'Yes'), '1', '0')" in site]
+        self.assertEqual(len(recorded), 1)
+        self.assertIn("'gateway'", recorded[0])
+        self.assertIn('APPLICATIONINSIGHTS_CONNECTION_STRING', recorded[0])
 
     def test_services_use_sign_in_instead_of_keys(self):
         found = {}
@@ -148,7 +156,8 @@ class FinishSetup(unittest.TestCase):
                 sent.append(data)
                 return agent
 
-        self.assertEqual(self.setup.research_agent(Azure(), 'account', b'zip', 'gpt-6.3-astra'), 'agent')
+        self.assertEqual(self.setup.research_agent(Azure(), 'account', b'zip', 'gpt-6.3-astra', '1'), 'agent')
+        self.assertIn(b'"FDE_TRACE_ENTERPRISE_TURNS": "1"', sent[1])
         self.assertIn(b'"FDE_DEPLOYMENT": "gpt-6.3-astra"', sent[1])
 
     def test_settings_are_kept(self):

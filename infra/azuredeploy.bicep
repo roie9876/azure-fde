@@ -41,6 +41,10 @@ param chatCapacity int = 100
 @maxValue(1000)
 param embeddingCapacity int = 100
 
+@description('Yes records every question and answer in clear text in Application Insights, for anyone who can read that resource. The site tells users before they ask.')
+@allowed(['Yes', 'No'])
+param recordConversations string = 'Yes'
+
 @description('Private keeps document storage on a private network and works where company policy blocks public storage. Public costs less and adds the preview relationship graphs. Both require Microsoft sign-in.')
 @allowed(['Private', 'Public'])
 param storageNetwork string = 'Private'
@@ -313,6 +317,8 @@ var shared = {
 var workspaceSettings = union(shared, {
   FDE_ENTERPRISE_ROLE: 'gateway'
   FDE_INTERACTIVE_DEPLOYMENT: answerModel
+  FDE_TRACE_ENTERPRISE_TURNS: recordConversations == 'Yes' ? '1' : '0'
+  APPLICATIONINSIGHTS_CONNECTION_STRING: monitor.properties.ConnectionString
   FDE_IDENTITY_CLIENT_ID: retrieval.outputs.clientId
   FDE_CONFIG_CLIENT_ID: configuration.outputs.clientId
 })

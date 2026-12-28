@@ -67,6 +67,7 @@ python3 finish-setup.py rg-azure-fde
 | `storageNetwork` | `Private` | `Public` removes the virtual network and private endpoints and enables entity graphs |
 | `appServiceSize` | `B1` | One plan for both apps |
 | `answerModel` | `gpt-6.3-astra` | Used by the website chat and the research agent: `gpt-6.3-astra`, `gpt-6.1-sol`, `gpt-5.4` or `gpt-5.4-mini`. `gpt-5.4-mini` is always deployed for documents and search planning |
+| `recordConversations` | `Yes` | Records questions and answers in Application Insights and the Foundry agent traces |
 | `answerCapacity` | `300` | Thousands of tokens per minute for the answer model, subject to quota |
 | `chatCapacity`, `embeddingCapacity` | `100` | Thousands of tokens per minute, subject to quota |
 
@@ -117,7 +118,7 @@ Agentic is also the fallback. [Graphs](../fde/graphs.py) use the Azure AI Search
 ## Privacy and network
 
 - The website, search and Foundry have public HTTPS endpoints protected by Entra ID. With private storage, documents are reachable only through the virtual network.
-- Questions and answers are **not** recorded by default. Setting `FDE_TRACE_ENTERPRISE_TURNS=1` with an Application Insights connection string records them in clear text for anyone who can read that resource, regardless of library permissions.
+- Questions and answers **are recorded by default** (`recordConversations`), in clear text, for anyone who can read the Application Insights resource, regardless of library permissions. The website records every turn as `fde-enterprise-gateway`; the research agent records the public question it received and its answer. Choose `No` to turn both off. `FDE_TRACE_ENTERPRISE_TURNS` on the website and on the agent must match.
 - `FDE_FILE_SCAN_MODE=pilot` means uploads aren't scanned. Only use trusted files.
 - Downloaded answers are ordinary files outside the app's access control.
 - You can add up to three public article links to a question. The website fetches them without your sign-in. Never paste private or signed links.

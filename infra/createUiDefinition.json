@@ -136,6 +136,26 @@
             }
           },
           {
+            "name": "record",
+            "type": "Microsoft.Common.OptionsGroup",
+            "label": "Record questions and answers",
+            "defaultValue": "Yes",
+            "toolTip": "Yes shows each question and answer in the agent traces in Microsoft Foundry and Application Insights, in clear text, to anyone with access to those resources. This can include text from private documents. Users see a notice before they ask.",
+            "constraints": {
+              "allowedValues": [
+                {
+                  "label": "Yes",
+                  "value": "Yes"
+                },
+                {
+                  "label": "No",
+                  "value": "No"
+                }
+              ],
+              "required": true
+            }
+          },
+          {
             "name": "size",
             "type": "Microsoft.Common.DropDown",
             "label": "Website size",
@@ -212,6 +232,7 @@
       "answerModel": "[steps('options').model]",
       "answerCapacity": "[coalesce(steps('options').answerSpeed, 300)]",
       "modelProcessing": "[steps('options').processing]",
+      "recordConversations": "[steps('options').record]",
       "storageNetwork": "[steps('options').storage]",
       "appServiceSize": "[steps('options').size]",
       "chatCapacity": "[steps('options').speed]",

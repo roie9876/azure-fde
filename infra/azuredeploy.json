@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "16539341600058196564"
+      "templateHash": "4835821419834102952"
     },
     "name": "Azure FDE",
     "description": "Creates every Azure resource Azure FDE needs and installs the app. Sign-in is switched on afterwards with one command."
@@ -99,6 +99,17 @@
       "maxValue": 1000,
       "metadata": {
         "description": "Speed limit of the document indexing model, in thousands of tokens per minute."
+      }
+    },
+    "recordConversations": {
+      "type": "string",
+      "defaultValue": "Yes",
+      "allowedValues": [
+        "Yes",
+        "No"
+      ],
+      "metadata": {
+        "description": "Yes records every question and answer in clear text in Application Insights, for anyone who can read that resource. The site tells users before they ask."
       }
     },
     "storageNetwork": {
@@ -442,7 +453,7 @@
         "httpsOnly": true,
         "clientAffinityEnabled": false,
         "virtualNetworkSubnetId": "[if(variables('isPrivate'), reference('network').outputs.appsSubnet.value, null())]",
-        "siteConfig": "[union(variables('siteDefaults'), createObject('healthCheckPath', '/healthz', 'appSettings', map(items(union(createObject('FDE_SETUP_PENDING', '1', 'FDE_ENABLE_KNOWLEDGE', '1', 'FDE_RUN_LIVE', '1', 'FDE_PILOT_LIVE', '0', 'FDE_AUTH_MODE', 'entra', 'FDE_INSTALLATION_SUFFIX', variables('suffix'), 'FDE_ENTRA_TENANT_ID', tenant().tenantId, 'FDE_MANAGED_IDENTITY', '1', 'FDE_LIBRARY_ACCOUNT', reference('library').outputs.config.value.account, 'FDE_LIBRARY_RESOURCE_ID', resourceId('Microsoft.Storage/storageAccounts', format('stfdelib{0}', variables('suffix'))), 'FDE_ORIGINALS_CONTAINER', reference('library').outputs.config.value.originals, 'FDE_ANALYSIS_CONTAINER', reference('library').outputs.config.value.analysis, 'FDE_SOURCE_CATALOG', reference('library').outputs.config.value.catalog, 'FDE_INGESTION_QUEUE', reference('library').outputs.config.value.queue, 'FDE_FILE_SCAN_MODE', 'pilot', 'FDE_ENTITY_GRAPHS', if(variables('isPrivate'), '0', '1'), 'FDE_IQ_SERVICE', format('srch-fde-{0}', variables('suffix')), 'FDE_ACCOUNT', format('ai-fdek-{0}', variables('suffix')), 'FDE_DEPLOYMENT', 'gpt-5.4-mini', 'FDE_ANALYSIS_DEPLOYMENT', 'gpt-5.4-mini', 'FDE_EMBEDDING_DEPLOYMENT', 'text-embedding-3-large', 'FDE_TRACE_PUBLIC_TURNS', '0', 'OTEL_SDK_DISABLED', 'true', 'OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT', 'false', 'SCM_DO_BUILD_DURING_DEPLOYMENT', 'true', 'ENABLE_ORYX_BUILD', 'true', 'ORYX_DISABLE_COMPRESSION', 'true'), createObject('FDE_ENTERPRISE_ROLE', 'gateway', 'FDE_INTERACTIVE_DEPLOYMENT', parameters('answerModel'), 'FDE_IDENTITY_CLIENT_ID', reference('retrieval').outputs.clientId.value, 'FDE_CONFIG_CLIENT_ID', reference('configuration').outputs.clientId.value))), lambda('setting', createObject('name', lambdaVariables('setting').key, 'value', lambdaVariables('setting').value)))))]"
+        "siteConfig": "[union(variables('siteDefaults'), createObject('healthCheckPath', '/healthz', 'appSettings', map(items(union(createObject('FDE_SETUP_PENDING', '1', 'FDE_ENABLE_KNOWLEDGE', '1', 'FDE_RUN_LIVE', '1', 'FDE_PILOT_LIVE', '0', 'FDE_AUTH_MODE', 'entra', 'FDE_INSTALLATION_SUFFIX', variables('suffix'), 'FDE_ENTRA_TENANT_ID', tenant().tenantId, 'FDE_MANAGED_IDENTITY', '1', 'FDE_LIBRARY_ACCOUNT', reference('library').outputs.config.value.account, 'FDE_LIBRARY_RESOURCE_ID', resourceId('Microsoft.Storage/storageAccounts', format('stfdelib{0}', variables('suffix'))), 'FDE_ORIGINALS_CONTAINER', reference('library').outputs.config.value.originals, 'FDE_ANALYSIS_CONTAINER', reference('library').outputs.config.value.analysis, 'FDE_SOURCE_CATALOG', reference('library').outputs.config.value.catalog, 'FDE_INGESTION_QUEUE', reference('library').outputs.config.value.queue, 'FDE_FILE_SCAN_MODE', 'pilot', 'FDE_ENTITY_GRAPHS', if(variables('isPrivate'), '0', '1'), 'FDE_IQ_SERVICE', format('srch-fde-{0}', variables('suffix')), 'FDE_ACCOUNT', format('ai-fdek-{0}', variables('suffix')), 'FDE_DEPLOYMENT', 'gpt-5.4-mini', 'FDE_ANALYSIS_DEPLOYMENT', 'gpt-5.4-mini', 'FDE_EMBEDDING_DEPLOYMENT', 'text-embedding-3-large', 'FDE_TRACE_PUBLIC_TURNS', '0', 'OTEL_SDK_DISABLED', 'true', 'OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT', 'false', 'SCM_DO_BUILD_DURING_DEPLOYMENT', 'true', 'ENABLE_ORYX_BUILD', 'true', 'ORYX_DISABLE_COMPRESSION', 'true'), createObject('FDE_ENTERPRISE_ROLE', 'gateway', 'FDE_INTERACTIVE_DEPLOYMENT', parameters('answerModel'), 'FDE_TRACE_ENTERPRISE_TURNS', if(equals(parameters('recordConversations'), 'Yes'), '1', '0'), 'APPLICATIONINSIGHTS_CONNECTION_STRING', reference('monitor').ConnectionString, 'FDE_IDENTITY_CLIENT_ID', reference('retrieval').outputs.clientId.value, 'FDE_CONFIG_CLIENT_ID', reference('configuration').outputs.clientId.value))), lambda('setting', createObject('name', lambdaVariables('setting').key, 'value', lambdaVariables('setting').value)))))]"
       },
       "dependsOn": [
         "access",
@@ -453,6 +464,7 @@
         "graphs",
         "insights",
         "library",
+        "monitor",
         "network",
         "plan",
         "retrieval",

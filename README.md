@@ -75,6 +75,12 @@ The wizard's *AI model for answers* list has four options. The first two price c
 
 To change it later, see [Change the answer model](docs/technical-guide.md#change-the-answer-model).
 
+### See questions and answers
+
+By default, every question and answer is recorded, so you can review them in [Microsoft Foundry](https://ai.azure.com): open the **fde-enterprise** project, then the **fde-enterprise-research** agent and its **Traces**. Questions that use only your documents appear in **Application Insights** instead.
+
+**This is clear text.** Anyone who can read those resources can read it, including answers based on private documents. People see a notice before they ask. To turn it off, choose **No** for *Record questions and answers* in the wizard.
+
 ### Step 2: Install the app and switch on sign-in
 
 Azure's button can't create sign-in registrations, so one command does that and installs the app.
@@ -120,7 +126,7 @@ Everything goes into the one resource group you picked in the wizard.
 | **Private network**: virtual network, 3 private endpoints, 3 DNS zones | Keeps the storage account off the public internet. Only with the *Private* option, which is the default. |
 | **Key Vault** | A locked store for connection secrets. Empty after installation. |
 | **3 managed identities** | Let the parts talk to each other without passwords, each with only the access it needs |
-| **Application Insights** and **Log Analytics** | Technical health records. Questions and answers are not recorded. |
+| **Application Insights** and **Log Analytics** | Health records and, unless you turn it off, [every question and answer](#see-questions-and-answers) |
 
 Step 2 also adds two app registrations in Microsoft Entra, *Azure FDE* and *Azure FDE API*, for sign-in.
 
