@@ -8,11 +8,12 @@ from contextvars import Context
 from dataclasses import dataclass, field
 from time import monotonic
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-from fastapi import Header, HTTPException
+from fastapi import Header, HTTPException, Query
 from pydantic import BaseModel, Field, StrictInt, UUID4
 
+from . import history as saved_chats
 from . import learn as documentation
 from .articles import read_article, split_articles
 from .gateway import Input
@@ -70,6 +71,8 @@ class TopicComparison(Input):
 class Ask(Input):
     question: str = Field(min_length=1, max_length=4000)
     trace_notice: str | None = None
+    history_notice: str | None = None
+    chat: UUID4 | None = None
     sources: dict[str, StrictInt] | None = None
     learn_topic: str | None = None
     reply_to: UUID4 | None = None
@@ -303,6 +306,9 @@ class Turn:
     articles: tuple[str, ...] = ()
     prior_report: str = ''
     earlier: tuple[dict, ...] = ()
+    chat: str = ''
+    saved: bool = False
+    labels: dict = field(default_factory=dict)
     id: str = field(default_factory=lambda: uuid4().hex)
     expires: float = field(default_factory=lambda: monotonic() + LIFETIME)
     status: str = 'queued'
@@ -367,9 +373,13 @@ def learn_evidence(topic, question, item):
 
 
 class Dialogue:
-    def __init__(self, library, *, learn=offline_learn, model=None, collections=None, research=None, image_reader=None, recorder=None):
+    def __init__(self, library, *, learn=offline_learn, model=None, collections=None, research=None, image_reader=None, recorder=None,
+                 record_text=True, history=None):
         self.library = library
         self.recorder = recorder
+        self.trace_notice = TRACE_NOTICE if recorder and record_text else None
+        self.history = history
+        self.history_notice = saved_chats.NOTICE if history else None
         self.image_reader = image_reader
         self.research = research
         self.learn = learn
@@ -423,9 +433,12 @@ class Dialogue:
             if topic is not None:
                 choice['learn_topic'] = topic
             collections.append(choice)
-        return dict(libraries=libraries, collections=collections, topics=list(self.guides),
-                    guides=self.guides if self.collections is not None else {}, extractive=self.model is None,
-                    deep_research=self.research is not None, trace_notice=TRACE_NOTICE if self.recorder else None)
+        result = dict(libraries=libraries, collections=collections, topics=list(self.guides),
+                      guides=self.guides if self.collections is not None else {}, extractive=self.model is None,
+                      deep_research=self.research is not None, trace_notice=self.trace_notice)
+        if self.history:
+            result['history'] = dict(days=self.history.days, notice=self.history_notice)
+        return result
 
     def save(self, user, data):
         self.validate(user, data.sources)
@@ -485,7 +498,10 @@ class Dialogue:
             raise unavailable()
         return turn
 
-    async def owned(self, user, key):
+    async def owned(self, user, key, *, chat=None):
+        live = self.turns.get(key)
+        if chat and self.history and (live is None or live.expires <= monotonic()):
+            await self.restore(user, chat)
         turn = self.owner_turn(user, key)
         try:
             if turn.expires <= monotonic():
@@ -500,13 +516,120 @@ class Dialogue:
             raise
         return turn
 
+    def history_access(self, user, sources):
+        """Current versions of a saved chat's sources, or None when any of them is no longer available to this user."""
+        private = [key for key in sources if key != 'learn']
+        libraries = {item['id']: item for item in self.library.choices(user)} if private else {}
+        return {key: libraries[key] for key in private} if libraries.keys() >= set(private) else None
+
+    def saved_list(self, user):
+        chats = self.history.list(user.owner)
+        available = {'learn'}
+        if any(set(item['sources']) - available for item in chats):
+            available.update(item['id'] for item in self.library.choices(user))
+        return [dict(id=item['id'], title=item['title'], updated=item['updated'], sources=item['sources'])
+                for item in chats if set(item['sources']) <= available]
+
+    async def restore(self, user, chat):
+        """Reload a saved chat so it can be read and continued under the same access checks as a new one."""
+        found = await asyncio.to_thread(self.history.open, self.history.partition(user.owner), chat)
+        if not found:
+            raise unavailable()
+        summary, records = found
+        libraries = await asyncio.to_thread(self.history_access, user, summary['sources'])
+        if libraries is None:
+            raise unavailable()
+        turns = []
+        for record in records:
+            sources = {key: libraries[key]['revision'] if key != 'learn' else 0 for key in record['sources']}
+            live = self.turns.get(record['id'])
+            if live and live.owner == user.owner and live.expires > monotonic() and live.sources == sources:
+                turns.append(live)
+                continue
+            for item in record['result'].get('citations', []):
+                if item['source'] in libraries:
+                    if item.get('version') == libraries[item['source']]['version']:
+                        item['revision'] = sources[item['source']]
+                    else:
+                        item['outdated'] = True
+            graph = GraphSelection.model_validate(record['graph']) if record['graph'] else None
+            if graph:
+                try:
+                    await asyncio.to_thread(self.validate, user, sources, graph)
+                except HTTPException:
+                    graph = None
+            turn = Turn(user.owner, record['question'], sources, record['topic'], None, tuple(record['previous']), graph,
+                        deep_research=record['deep_research'], public_research_question=record['public_research_question'],
+                        articles=tuple(record['articles']), earlier=tuple(record['earlier']), chat=chat, saved=True,
+                        labels=record['labels'], id=record['id'], status='answered', result=record['result'])
+            if live:
+                self.drop(live)
+            self.turns[turn.id] = turn
+            turn.cleanup = asyncio.get_running_loop().call_later(LIFETIME, self.drop, turn, context=Context())
+            turns.append(turn)
+        return summary, turns
+
+    async def reopen(self, user, chat):
+        summary, turns = await self.restore(user, chat)
+        last = turns[-1] if turns else None
+        if not last:
+            raise unavailable()
+        return dict(id=chat, title=summary['title'], updated=summary['updated'], sources=last.sources, topic=last.topic,
+                    graph=last.graph.model_dump() if last.graph else None, deep=last.deep_research,
+                    turns=[self.view(turn) for turn in turns])
+
+    async def erase(self, user, chat):
+        for turn in list(self.turns.values()):
+            if turn.owner == user.owner and turn.chat == chat:
+                self.drop(turn)
+        await asyncio.to_thread(self.history.delete, self.history.partition(user.owner), chat)
+
+    async def keep(self, user, turn):
+        """Save the finished answer before the browser sees it, so the next question can rely on it."""
+        def save():
+            private = {key: revision for key, revision in turn.sources.items() if key != 'learn'}
+            names = {item['id']: item['name'] for item in self.library.choices(user, selection=private)} if private else {}
+            turn.labels = {key: 'Microsoft Learn' if key == 'learn' else names.get(key, 'Library') for key in turn.sources}
+            record = dict(id=turn.id, question=turn.question, sources=turn.sources, topic=turn.topic,
+                          graph=turn.graph.model_dump() if turn.graph else None, deep_research=turn.deep_research,
+                          public_research_question=turn.public_research_question, articles=list(turn.articles),
+                          previous=list(turn.previous), earlier=list(turn.earlier), labels=turn.labels,
+                          result={key: value for key, value in turn.result.items() if key != 'progress'})
+            title = ' '.join(turn.question.split())
+            return self.history.save(user.owner, turn.chat, record, first=turn.chat == turn.id, name=user.name,
+                                     title=title if len(title) <= 90 else title[:89] + '…', sources=turn.labels)
+
+        turn.status = 'searching'
+        saving = asyncio.create_task(asyncio.to_thread(save), context=Context())
+        try:
+            turn.saved = await asyncio.shield(saving)
+        except asyncio.CancelledError:
+            # The user removed the question while it was being saved.
+            await asyncio.wait([saving])
+            if turn.chat == turn.id:
+                await asyncio.to_thread(self.history.delete, self.history.partition(user.owner), turn.chat)
+            else:
+                await asyncio.to_thread(self.history.forget_turn, self.history.partition(user.owner), turn.chat, turn.id)
+            raise
+        except Exception:
+            turn.saved = False
+            logging.getLogger('fde.publication').warning('chat stage=history status=failed')
+        turn.status = 'answered'
+
+    def view(self, turn):
+        result = dict(id=turn.id, status=turn.status, selected=list(turn.sources), question=turn.question, **turn.result)
+        if self.history:
+            result.update(chat=turn.chat, saved=turn.saved, labels=turn.labels)
+        return result
+
     async def submit(self, user, request, *, tab=None):
-        if request.trace_notice != (TRACE_NOTICE if self.recorder else None):
-            raise HTTPException(409, 'The conversation tracing notice changed. Refresh before asking.')
+        if request.trace_notice != self.trace_notice or request.history_notice != self.history_notice:
+            raise HTTPException(409, 'The conversation notice changed. Refresh before asking.')
         for old in list(self.turns.values()):
             if old.expires <= monotonic():
                 self.drop(old)
-        prior = await self.owned(user, request.reply_to.hex) if request.reply_to else None
+        prior = (await self.owned(user, request.reply_to.hex, chat=request.chat.hex if request.chat else None)
+                 if request.reply_to else None)
         sources = prior.sources if prior and request.sources is None else request.sources
         graph = prior.graph if prior and 'graph' not in request.model_fields_set else request.graph
         articles = ()
@@ -572,6 +695,8 @@ class Dialogue:
             turn.prior_report = prior.result['report'][:8000]
         if prior and public and sources == prior.sources == {'learn': 0}:
             turn.earlier = earlier_public(prior)
+        # A saved chat keeps one set of sources, because its first entry decides who may still open it.
+        turn.chat = prior.chat if prior and prior.saved and prior.sources.keys() == sources.keys() else turn.id
         self.turns[turn.id] = turn
         turn.cleanup = asyncio.get_running_loop().call_later(LIFETIME, self.drop, turn, context=Context())
         self.enqueue(user, turn)
@@ -1126,13 +1251,15 @@ class Dialogue:
                         turn.result['trace_id'] = operation
                 except Exception:
                     logging.getLogger('fde.publication').warning('chat stage=turn_trace status=failed')
+            if self.history and turn.task is attempt and turn.status == 'answered':
+                await self.keep(user, turn)
 
-    async def read(self, user, key):
-        turn = await self.owned(user, key)
+    async def read(self, user, key, *, chat=None):
+        turn = await self.owned(user, key, chat=chat)
         if turn.status == 'unavailable':
             self.drop(turn)
             raise unavailable()
-        return dict(id=key, status=turn.status, selected=list(turn.sources), question=turn.question, **turn.result)
+        return self.view(turn)
 
     async def close(self):
         tasks = [turn.task for turn in self.turns.values() if turn.task]
@@ -1187,8 +1314,39 @@ def register(app, chat):
                 chat.drop(turn)
 
     @app.get('/api/chat/turns/{key}')
-    async def status(key: UUID4):
-        return await chat.read(require_action('ask'), key.hex)
+    async def status(key: UUID4, saved_chat: UUID4 | None = Query(default=None, alias='chat')):
+        return await chat.read(require_action('ask'), key.hex, chat=saved_chat.hex if saved_chat else None)
+
+    if chat.history:
+        @app.get('/api/chat/history')
+        def saved_chat_list():
+            return dict(chats=chat.saved_list(require_action('ask')))
+
+        @app.get('/api/chat/history/{key}')
+        async def open_saved_chat(key: UUID4):
+            return await chat.reopen(require_action('ask'), key.hex)
+
+        @app.delete('/api/chat/history/{key}')
+        async def delete_saved_chat(key: UUID4):
+            await chat.erase(require_action('ask'), key.hex)
+            return dict(removed=True)
+
+        @app.get('/api/admin/chats')
+        def all_chats():
+            require_action('review_chats')
+            return dict(chats=chat.history.list(), days=chat.history.days)
+
+        @app.get('/api/admin/chats/{person}/{key}')
+        def review_chat(person: UUID, key: UUID4):
+            user = require_action('review_chats')
+            found = chat.history.open(str(person), key.hex)
+            if not found:
+                raise unavailable()
+            chat.history.record_review(user.owner, str(person), key.hex)
+            summary, records = found
+            return dict(summary, turns=[dict(id=item['id'], status='answered', selected=list(item['sources']),
+                                             question=item['question'], labels=item['labels'], chat=key.hex, saved=True,
+                                             **item['result']) for item in records])
 
     if getattr(chat.library, 'graphs', None):
         @app.post('/api/chat/turns/{key}/topic-comparison')

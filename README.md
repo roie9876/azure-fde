@@ -38,6 +38,7 @@ flowchart LR
 2. **You add documents** if you want to, such as PDFs, Office files or images. Only you can see them, unless your administrator sets up shared libraries.
 3. **You ask a question** and choose whether to use your documents, Microsoft's documentation, or both.
 4. **You check the answer.** Every numbered source opens the exact passage it came from. AI can be wrong, so check before you act on it.
+5. **You come back to it.** Your chats stay under **History**. You can continue them, delete them, or export an answer or a whole chat to PDF.
 
 It runs in your own Azure subscription. The project's author has no access to it.
 
@@ -77,9 +78,11 @@ To change it later, see [Change the answer model](docs/technical-guide.md#change
 
 ### See questions and answers
 
-By default, every question and answer is recorded, so you can review them in [Microsoft Foundry](https://ai.azure.com): open the **fde-enterprise** project, then the **fde-enterprise-research** agent and its **Traces**. Questions that use only your documents appear in **Application Insights** instead.
+Each person's chats are saved in the app for 90 days after the last answer. As the administrator, open **All chats** to read everyone's questions and answers as they saw them, including sources and diagrams.
 
-**This is clear text.** Anyone who can read those resources can read it, including answers based on private documents. People see a notice before they ask. To turn it off, choose **No** for *Record questions and answers* in the wizard.
+**This includes quotes from private documents.** People see a notice before they ask, and each time you open someone's chat it is logged. When a user deletes a chat, it is gone for you too. Check your organization's privacy rules before you invite people.
+
+To keep chats for a different time, or not at all, see [Settings](docs/technical-guide.md#settings). The wizard can also record a second copy in **Application Insights** and the agent traces in Microsoft Foundry. It is off by default, because deleting a chat doesn't remove that copy.
 
 ### Step 2: Install the app and switch on sign-in
 
@@ -111,7 +114,7 @@ In the Azure portal, open **Microsoft Entra ID > Enterprise applications**, find
 | --- | --- |
 | **Workspace user** | Ask questions and add documents for themselves |
 | **Knowledge manager** | Also prepare shared document libraries, after [groups are set up](docs/technical-guide.md#shared-libraries) |
-| **FDE administrator** | Change the settings. Only the person who ran step 2 can use this role. |
+| **FDE administrator** | Change the settings and read [everyone's chats](#see-questions-and-answers). Only the person who ran step 2 can use this role. |
 
 ## What gets created in Azure
 
@@ -122,11 +125,11 @@ Everything goes into the one resource group you picked in the wizard.
 | **App Service plan** and two **web apps** | Run the website, and a background worker that reads new documents |
 | **Microsoft Foundry** account and project | Hosts the AI: the model you chose for answers (`gpt-6.3-astra` by default), a small model for reading documents and planning searches (`gpt-5.4-mini`), a model that helps search (`text-embedding-3-large`), document reading and the Azure research agent |
 | **Azure AI Search** (Basic) | Finds the right passages in your documents |
-| **Storage account** | Keeps your documents, their extracted text and the list of who may read them |
+| **Storage account** | Keeps your documents, their extracted text, saved chats and the list of who may read them |
 | **Private network**: virtual network, 3 private endpoints, 3 DNS zones | Keeps the storage account off the public internet. Only with the *Private* option, which is the default. |
 | **Key Vault** | A locked store for connection secrets. Empty after installation. |
 | **3 managed identities** | Let the parts talk to each other without passwords, each with only the access it needs |
-| **Application Insights** and **Log Analytics** | Health records and, unless you turn it off, [every question and answer](#see-questions-and-answers) |
+| **Application Insights** and **Log Analytics** | Health records: timings, steps and errors. [Questions and answers](#see-questions-and-answers) only if you turn that on |
 
 Step 2 also adds two app registrations in Microsoft Entra, *Azure FDE* and *Azure FDE API*, for sign-in.
 

@@ -16,6 +16,7 @@ import uvicorn
 from fastapi import HTTPException, Response
 
 from .enterprise import _gateway, sample_pdf
+from .history import History, LocalRows
 from .identity import EnterpriseEntra, User, check_access, current_user, require_action
 from .ingestion import FileAnalysis, IngestionError, clamav_scanner, screen_file, validate_input
 from .onboarding import Authorization, ConnectorPolicy, SourceCommand, SourceEdit, UPLOAD
@@ -40,7 +41,8 @@ class PreviewUsers:
         for name, role in [('admin', EnterpriseEntra.ADMIN), ('manager', EnterpriseEntra.MANAGER),
                            ('member', EnterpriseEntra.USER), ('outside', EnterpriseEntra.USER)]:
             groups = frozenset({self.groups['platform']}) if name == 'member' else frozenset()
-            self.people[name] = User(f'{self.tenant}:{self.audience}:{uuid4()}', frozenset({role}), int(time()) + 86400, groups)
+            self.people[name] = User(f'{self.tenant}:{self.audience}:{uuid4()}', frozenset({role}), int(time()) + 86400, groups,
+                                     f'Preview {name}')
 
     def verify(self, header):
         scheme, _, profile = header.partition(' ')
@@ -100,7 +102,8 @@ def create_preview(directory, *, personal_uploads=False):
     binary = os.getenv('FDE_LIBRARY_CLAMSCAN')
     scan = clamav_scanner(binary) if binary else fixture_scan
     app = _gateway(users, Path(directory) / 'preview.db', scan=scan, group_ids=users.groups,
-                   analyzer=PreviewPdfAnalyzer(users.tenant, scan))
+                   analyzer=PreviewPdfAnalyzer(users.tenant, scan),
+                   history=History(LocalRows(), f'{users.tenant}:{users.audience}', days=90))
     library = app.state.library
     catalog = library.catalog
     if personal_uploads:

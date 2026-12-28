@@ -41,9 +41,14 @@ param chatCapacity int = 200
 @maxValue(1000)
 param embeddingCapacity int = 200
 
-@description('Yes records every question and answer in clear text in Application Insights, for anyone who can read that resource. The site tells users before they ask.')
+@description('Yes also records every question and answer in clear text in Application Insights, for anyone who can read that resource. Deleting a chat does not remove that copy. The site tells users before they ask.')
 @allowed(['Yes', 'No'])
-param recordConversations string = 'Yes'
+param recordConversations string = 'No'
+
+@description('Days to keep each chat after its last answer. The administrator can read all saved chats, and users can delete their own. 0 turns saved chats off.')
+@minValue(0)
+@maxValue(3650)
+param chatHistoryDays int = 90
 
 @description('Private keeps document storage on a private network and works where company policy blocks public storage. Public costs less and adds the preview relationship graphs. Both require Microsoft sign-in.')
 @allowed(['Private', 'Public'])
@@ -117,6 +122,12 @@ module network './modules/private-storage.bicep' = if (isPrivate) {
     tags: tags
     storageName: library.outputs.config.account
   }
+}
+
+module chats './modules/chat-history.bicep' = {
+  name: 'fde-chats-${suffix}'
+  params: { suffix: suffix }
+  dependsOn: [library, configuration]
 }
 
 resource search 'Microsoft.Search/searchServices@2025-05-01' = {
@@ -318,6 +329,7 @@ var workspaceSettings = union(shared, {
   FDE_ENTERPRISE_ROLE: 'gateway'
   FDE_INTERACTIVE_DEPLOYMENT: answerModel
   FDE_TRACE_ENTERPRISE_TURNS: recordConversations == 'Yes' ? '1' : '0'
+  FDE_CHAT_DAYS: chatHistoryDays > 0 ? string(chatHistoryDays) : ''
   APPLICATIONINSIGHTS_CONNECTION_STRING: monitor.properties.ConnectionString
   FDE_IDENTITY_CLIENT_ID: retrieval.outputs.clientId
   FDE_CONFIG_CLIENT_ID: configuration.outputs.clientId
@@ -359,7 +371,7 @@ resource workspace 'Microsoft.Web/sites@2024-11-01' = {
       appSettings: map(items(workspaceSettings), setting => { name: setting.key, value: setting.value })
     })
   }
-  dependsOn: [access, runtimeAccess, graphs, insights]
+  dependsOn: [access, runtimeAccess, graphs, insights, chats]
 
   resource ftp 'basicPublishingCredentialsPolicies' = {
     name: 'ftp'

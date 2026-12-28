@@ -227,9 +227,37 @@ dialog::backdrop {background:color-mix(in srgb,var(--cp-text) 22%,transparent);b
 #topic-field,#graph-field {margin-top:12px;font-size:14px}
 #topic-link {display:inline-flex;align-items:center;gap:6px;color:var(--cp-link);font-size:14px;overflow-wrap:anywhere}
 #topic-link svg {width:16px;height:16px}
-#turns article {padding-block:24px;animation:arrive .2s ease-out}
-#turns h3 {display:flex;align-items:center;gap:8px;font-size:16px;margin:0 0 12px;font-weight:600}
-#turns h3 svg {width:24px;height:24px;color:var(--cp-action)}
+.turn {padding-block:24px;animation:arrive .2s ease-out}
+.turn h3 {display:flex;align-items:center;gap:8px;font-size:16px;margin:0 0 12px;font-weight:600}
+.turn h3 svg {width:24px;height:24px;color:var(--cp-action)}
+#admin-view {overflow:auto;padding:24px max(24px,calc((100% - 896px)/2)) 64px}
+#admin-filter {margin:16px 0;display:grid;gap:4px;max-width:420px;font-size:14px}
+.saved-chat {display:flex;gap:12px;align-items:baseline;width:100%;text-align:left;justify-content:start;flex-wrap:nowrap;border:0;border-bottom:1px solid var(--cp-border);border-radius:0;padding:14px 4px;font-weight:400}
+.saved-chat .grow {overflow-wrap:anywhere}
+.saved-chat strong,.saved-chat small {display:block}
+.saved-chat time {flex:none;font-size:13px;color:var(--cp-text-muted)}
+#print-root {display:none}
+@media print {
+  @page {margin:16mm 14mm}
+  body.printing>*:not(#print-root) {display:none!important}
+  body.printing #print-root {display:block;overflow-wrap:anywhere;font-size:11pt}
+  #print-root>small {display:block;margin-bottom:12px}
+  #print-root * {animation:none!important}
+  #print-root .turn {padding:0}
+  #print-root .turn+.turn {margin-top:24px;padding-top:24px;border-top:1px solid var(--cp-border)}
+  #print-root .question-text {max-width:100%;margin:0 0 18px;border:1px solid var(--cp-border);border-radius:8px;print-color-adjust:exact}
+  #print-root :is(h3,h4,figcaption) {break-after:avoid}
+  #print-root :is(tr,.chart-scene,.chart-key,.source-line) {break-inside:avoid}
+  #print-root .view-stack {overflow:visible}
+  #print-root .topology {print-color-adjust:exact;overflow:visible}
+  #print-root .chart-scene,#print-root .table-scroll,#print-root pre {max-height:none;overflow:visible}
+  #print-root .chart-scene {background:none}
+  #print-root .chart-scene>svg {width:min(100%,var(--graph-width));height:auto;max-height:190mm}
+  #print-root pre {white-space:pre-wrap}
+  #print-root .table-scroll table {width:100%}
+  #print-root .report :is(th,td) {min-width:0}
+  #print-root .source-line {margin:4px 0;font-size:9.5pt}
+}
 .question-text {padding:12px 18px;background:var(--cp-selection);width:fit-content;max-width:86%;border-radius:20px 20px 4px 20px;margin:0 0 28px auto;white-space:pre-wrap}
 .claim {white-space:pre-wrap;margin:8px 0 16px;line-height:1.68}
 .claim button {display:inline;padding:1px 6px;color:var(--cp-link);background:var(--cp-surface-soft);min-height:24px;border:0;font-size:13px}
@@ -318,7 +346,7 @@ summary {cursor:pointer;color:var(--cp-link);font-size:14px;min-height:32px;line
 #send svg {transform:rotate(-90deg);width:24px;height:24px}
 #send:disabled {cursor:default;opacity:.5}
 #answer-mode {text-align:center;font-size:12px;color:var(--cp-text-soft);margin:10px 0 0}
-#turn-notice {margin:5px 0 0;text-align:center;font-size:13px;color:var(--cp-text-muted);overflow-wrap:anywhere}
+#turn-notice,#history-notice {margin:5px 0 0;text-align:center;font-size:13px;color:var(--cp-text-muted);overflow-wrap:anywhere}
 #deep-research[aria-pressed=true] {background:var(--cp-selection);color:var(--cp-action)}
 @media(max-width:600px) {#deep-research span {display:none}}
 #totals {margin:12px 0;border-top:1px solid var(--cp-border);padding-top:12px}
@@ -533,10 +561,11 @@ progress {width:100%;height:12px;accent-color:var(--cp-link)}
         <button class="primary" id="new-chat"><svg aria-hidden="true"><use href="/icons.svg#plus"/></svg>New chat</button>
         <button id="ask-tab" aria-controls="ask-view" aria-pressed="true"><svg aria-hidden="true"><use href="/icons.svg#message-square-text"/></svg>Chat</button>
         <button id="knowledge-tab" aria-controls="knowledge-view" aria-pressed="false"><svg aria-hidden="true"><use href="/icons.svg#folders"/></svg>Knowledge</button>
+        <button id="admin-tab" aria-controls="admin-view" aria-pressed="false" hidden><svg aria-hidden="true"><use href="/icons.svg#messages-square"/></svg>All chats</button>
       </nav>
       <div id="rail-content">
         <section class="rail-section" id="recents" hidden>
-          <h2>Recent chats</h2>
+          <h2 id="recents-title">Recent chats</h2>
           <div id="recent"></div>
         </section>
         <section class="rail-section" id="examples" hidden>
@@ -573,6 +602,7 @@ progress {width:100%;height:12px;accent-color:var(--cp-link)}
         <button id="menu-open" class="quiet icon" aria-label="Open sidebar" title="Open sidebar" aria-controls="sidebar" aria-expanded="false"><svg aria-hidden="true"><use href="/icons.svg#menu"/></svg></button>
         <strong id="bar-title">New chat</strong>
         <span id="environment"><svg aria-hidden="true"><use href="/icons.svg#flask-conical"/></svg>Local preview</span>
+        <button id="export-chat" class="quiet icon" aria-label="Export chat as PDF" title="Export chat as PDF" hidden><svg aria-hidden="true"><use href="/icons.svg#file-text"/></svg></button>
         <button id="export-answer" class="quiet icon" aria-label="Download latest answer as JSON" title="Download latest answer as JSON" hidden><svg aria-hidden="true"><use href="/icons.svg#json"/></svg></button>
         <button id="theme" class="quiet icon" aria-label="Change theme" title="Change theme"><svg aria-hidden="true"><use href="/icons.svg#moon"/></svg></button>
       </header>
@@ -624,6 +654,7 @@ progress {width:100%;height:12px;accent-color:var(--cp-link)}
             </div>
             <div id="chat-status" role="status" aria-live="polite"></div>
             <p id="answer-mode"></p>
+            <p id="history-notice" hidden></p>
             <p id="turn-notice" hidden>Application Insights records public and private questions and answers. Authorized trace readers can see this text, including quoted content. Do not enter secrets.</p>
           </div>
           <div id="starter-area"></div>
@@ -661,6 +692,23 @@ progress {width:100%;height:12px;accent-color:var(--cp-link)}
           </div>
         </dialog>
       </section>
+    <section id="admin-view" aria-label="All chats" hidden>
+      <div id="admin-list">
+        <div class="row heading"><svg aria-hidden="true"><use href="/icons.svg#messages-square"/></svg><h1 class="grow">All chats</h1></div>
+        <p class="notice" id="admin-note"></p>
+        <label id="admin-filter">User<select id="admin-user"></select></label>
+        <div id="admin-chats"></div>
+      </div>
+      <div id="admin-chat" hidden>
+        <div class="row">
+          <button id="admin-back"><svg aria-hidden="true"><use href="/icons.svg#arrow-left"/></svg>All chats</button>
+          <span class="grow"></span>
+          <button id="admin-export"><svg aria-hidden="true"><use href="/icons.svg#file-text"/></svg>Export chat</button>
+        </div>
+        <p class="notice" id="admin-person"></p>
+        <div id="admin-turns"></div>
+      </div>
+    </section>
     <section id="knowledge-view" aria-label="Manage knowledge">
     <div class="row heading">
       <svg aria-hidden="true"><use href="/icons.svg#folders"/></svg><h1 class="grow">Knowledge</h1>
@@ -919,6 +967,7 @@ progress {width:100%;height:12px;accent-color:var(--cp-link)}
   <input type="file" id="folder-input" webkitdirectory multiple hidden>
   <p id="message" role="status" aria-live="polite"></p>
 </main>
+<div id="print-root" aria-hidden="true"></div>
 <template id="source-row">
   <li class="source">
     <svg aria-hidden="true"><use/></svg>
@@ -1018,6 +1067,11 @@ function clearAccess(signingOut=false) {
     active=null;
   } else for(const chat of chats.values())forgetChat(chat);
   resetChat(true);
+  savedChats=[];
+  reviewed=null;
+  recentChats();
+  element('admin-tab').hidden=element('admin-view').hidden=true;
+  for(const key of ['admin-chats','admin-turns','admin-user','admin-person'])element(key).replaceChildren();
   closeSetup();
   element('access').hidden=element('check').hidden=true;
   element('welcome').hidden=false;
@@ -1858,6 +1912,7 @@ async function showAccess(refresh=false) {
   element('examples').hidden=element('pdf-actions').hidden&&element('example-bar').hidden;
   tabCanAsk=session.permissions.includes('ask');
   element('new-chat').hidden=element('ask-tab').hidden=!tabCanAsk;
+  element('admin-tab').hidden=!session.chat_history||!session.permissions.includes('review_chats');
   if(tabCanAsk)await loadOptions();else resetChat(true);
   element('access').hidden=false;
   element('welcome').hidden=true;
@@ -1880,9 +1935,13 @@ deepButton.onclick=()=>{
   selectionChanged();
 };
 const chats=new Map();
+let savedChats=[], savedChat=null, reviewed=null;
+const historyPath='/api/chat/history';
 const turnPath='/api/chat/turns';
+const turnUrl=id=>`${turnPath}/${id}${savedChat?`?chat=${savedChat}`:''}`;
 const inputs=()=>Array.from(element('source-choices').querySelectorAll('input:checked'));
-const names=ids=>ids.map(id=>/^web[1-3]$/.test(id)?`Linked article ${id.slice(3)}`:options.libraries.find(item=>item.id===id)?.name||'Unavailable').join(', ')||'None';
+const names=(ids,labels={})=>ids.map(id=>/^web[1-3]$/.test(id)?`Linked article ${id.slice(3)}`:
+  options?.libraries.find(item=>item.id===id)?.name||labels[id]||'Unavailable').join(', ')||'None';
 const validPins=sources=>Object.entries(sources).every(([id,revision])=>options.libraries.some(item=>item.id===id&&item.revision===revision));
 
 function graphSource(sources) {
@@ -1908,7 +1967,81 @@ function clearInvalidatedSource(id) {
   } else recentChats();
 }
 
+function chatTime(seconds) {
+  const time=new Date(seconds*1000);
+  const stamp=document.createElement('time');
+  stamp.dateTime=time.toISOString();
+  stamp.textContent=time.toDateString()===new Date().toDateString()?time.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):
+    time.toLocaleDateString([],{day:'numeric',month:'short',year:'numeric'});
+  return stamp;
+}
+
+async function refreshSaved() {
+  const tab=chatTab;
+  const {chats:list}=await api(historyPath);
+  if(tab!==chatTab)return;
+  savedChats=list;
+  recentChats();
+}
+
+async function readSaved(id) {
+  const saved=await api(`${historyPath}/${id}`);
+  return {saved:id,ids:saved.turns.map(turn=>turn.id),history:saved.turns,sources:saved.sources,topic:saved.topic||'',
+    graph:saved.graph,deep:saved.deep,time:new Date(saved.updated*1000)};
+}
+
+function renderSaved() {
+  const list=element('recent');
+  list.replaceChildren();
+  for(const chat of savedChats) {
+    const row=document.createElement('div');
+    row.className='thread';
+    row.setAttribute('aria-current',String(chat.id===savedChat));
+    const open=document.createElement('button');
+    open.className='grow';
+    open.dir='auto';
+    open.textContent=open.title=chat.title;
+    open.append(chatTime(chat.updated));
+    open.onclick=()=>run(async()=>{
+      if(active)return message('Finish or cancel the current question first.');
+      let found;
+      try { found=await readSaved(chat.id); }
+      catch(error) {
+        if(error!==404)throw error;
+        await refreshSaved();
+        return message('That chat was deleted or its library is no longer available to you.',true);
+      }
+      await loadOptions(found);
+      showView(true);
+      message('');
+      questionBox.focus();
+    });
+    const remove=document.createElement('button');
+    remove.className='quiet icon';
+    remove.title='Delete chat';
+    remove.setAttribute('aria-label','Delete chat: '+chat.title);
+    remove.append(glyph('trash-2'));
+    remove.onclick=()=>{
+      if(!confirm('Delete this chat permanently? It is also removed for your administrator and cannot be recovered.'))return;
+      run(async()=>{
+        await api(`${historyPath}/${chat.id}`,{method:'DELETE'});
+        if(chat.id===savedChat) {
+          chats.delete(turns[0]);
+          resetChat();
+        }
+        await refreshSaved();
+        message('Chat deleted.');
+      });
+    };
+    row.append(open,remove);
+    list.append(row);
+  }
+  element('recents').hidden=!list.childElementCount;
+}
+
 function recentChats() {
+  element('recents-title').textContent=options?.history?'History':'Recent chats';
+  if(options?.history)return renderSaved();
   const list=element('recent');
   list.replaceChildren();
   if(options)for(const chat of Array.from(chats.values()).reverse()) {
@@ -1958,6 +2091,13 @@ function rememberChat() {
   const chat=chats.get(first)||{sources:pins(),topic:element('topic').value,graph,deep:deepMode()};
   chat.ids=turns.slice();
   chat.time=new Date();
+  chat.saved=savedChat;
+  if(options.history) {
+    chats.clear();
+    chats.set(first,chat);
+    refreshSaved().catch(()=>chatStatus('Your history could not be refreshed. Reload the page to see it.',true));
+    return;
+  }
   chat.expiry??=setTimeout(()=>{
     forgetChat(chat);
     if(turns[0]===first)resetChat();
@@ -1968,14 +2108,16 @@ function rememberChat() {
   recentChats();
 }
 
-function showView(ask) {
+function showView(ask,admin=false) {
   if(viewport.matches)sidebar(false);
   element('ask-view').hidden=!ask;
-  element('knowledge-view').hidden=ask;
+  element('knowledge-view').hidden=ask||admin;
+  element('admin-view').hidden=!admin;
   element('ask-tab').setAttribute('aria-pressed',String(ask));
-  element('knowledge-tab').setAttribute('aria-pressed',String(!ask));
-  element('bar-title').textContent=ask?(turns.length?'Chat':'New chat'):'Knowledge';
-  element('export-answer').hidden=!ask||!turns.length||Boolean(active);
+  element('knowledge-tab').setAttribute('aria-pressed',String(!ask&&!admin));
+  element('admin-tab').setAttribute('aria-pressed',String(admin));
+  element('bar-title').textContent=ask?(turns.length?'Chat':'New chat'):admin?'All chats':'Knowledge';
+  element('export-chat').hidden=element('export-answer').hidden=!ask||!turns.length||Boolean(active);
   if(ask)resizeComposer();
 }
 
@@ -2121,7 +2263,7 @@ function controls(state='') {
   element('pause-turn').hidden=retry;
   element('resume-turn').hidden=!retry;
   element('send').querySelector('span').textContent=turns.length?'Reply':'Ask';
-  element('export-answer').hidden=!turns.length||waiting;
+  element('export-chat').hidden=element('export-answer').hidden=!turns.length||waiting;
   resizeComposer();
 }
 
@@ -2132,6 +2274,7 @@ function resetChat(all=false,keepDraft=false) {
   if(account&&active)api(`${turnPath}/${active}`,{method:'DELETE'}).catch(()=>{});
   turns=[];
   active=null;
+  savedChat=null;
   element('turns').replaceChildren();
   element('source-preview').replaceChildren();
   if(!keepDraft)questionBox.value='';
@@ -2143,7 +2286,7 @@ function resetChat(all=false,keepDraft=false) {
   chatStatus('');
   if(all) {
     options=null;
-    element('turn-notice').hidden=true;
+    element('turn-notice').hidden=element('history-notice').hidden=true;
     privateDraft=false;
     deepButton.hidden=true;
     deepButton.setAttribute('aria-pressed','false');
@@ -2333,6 +2476,16 @@ function renderChoice(item) {
 }
 
 async function loadOptions(chat=chats.get(turns[0])) {
+  let expired=false;
+  if(chat?.saved&&!chat.history) {
+    try { chat=await readSaved(chat.saved); }
+    catch(error) {
+      if(error!==404)throw error;
+      chats.clear();
+      chat=null;
+      expired=true;
+    }
+  }
   const fresh=chat===null;
   const useDefaults=fresh||(!chat&&!options);
   const before=useDefaults?{}:chat?.sources||pins();
@@ -2341,12 +2494,19 @@ async function loadOptions(chat=chats.get(turns[0])) {
   const draft=fresh||chat&&turns[0]!==chat.ids[0]?'':questionBox.value;
   const result=await api('/api/chat');
   if(result.trace_notice&&result.trace_notice!=='enterprise-turn-v1')throw Error('Refresh the conversation notice.');
-  if(result.deep_research&&!lexer)lexer=await import('/solo-markdown.js').then(module=>module.lexer).catch(()=>null);
+  if(result.history&&result.history.notice!=='chat-history-v1')throw Error('Refresh the conversation notice.');
+  if(result.deep_research)await loadMarkdown();
+  const saved=result.history?(await api(historyPath)).chats:[];
   resetChat(true);
   options=result;
+  savedChats=saved;
+  if(options.history) {
+    element('history-notice').textContent=`Chats are saved for ${options.history.days} days after the last answer. Your administrator can read them, including quotes from private files. Deleting a chat removes it for both of you.`;
+    element('history-notice').hidden=false;
+  }
   if(useDefaults&&options.deep_research)before.learn=0;
   element('turn-notice').hidden=!options.trace_notice;
-  questionBox.setAttribute('aria-describedby',options.trace_notice?'answer-mode turn-notice':'answer-mode');
+  questionBox.setAttribute('aria-describedby',['answer-mode',options.history&&'history-notice',options.trace_notice&&'turn-notice'].filter(Boolean).join(' '));
   deepButton.hidden=!options.deep_research;
   deepButton.setAttribute('aria-pressed',String(Boolean(options.deep_research&&chat?.deep&&Object.keys(before).length&&!('learn' in before))));
   options.libraries.push({id:'learn',name:'Microsoft Learn',tag:'learn',revision:0});
@@ -2361,13 +2521,20 @@ async function loadOptions(chat=chats.get(turns[0])) {
   questionBox.value=valid?draft:'';
   selectionChanged(false,valid?choice:null);
   if(!valid)return chatStatus('Source access changed. Select the available sources again.',true);
+  if(expired)return chatStatus('That chat was deleted or its library is no longer available to you.',true);
   if(chat) {
     const sequence=epoch;
+    savedChat=chat.saved||null;
     try {
-      const history=await Promise.all(chat.ids.map(id=>api(`${turnPath}/${id}`)));
+      const history=chat.history||await Promise.all(chat.ids.map(id=>api(turnUrl(id))));
+      if(chat.history) {
+        delete chat.history;
+        chats.clear();
+        chats.set(chat.ids[0],chat);
+      }
       if(epoch!==sequence||!chats.has(chat.ids[0]))return;
       turns=chat.ids.slice();
-      history.forEach(renderTurn);
+      history.forEach(turn=>renderTurn(turn));
       controls();
       recentChats();
       element('turns').lastElementChild?.scrollIntoView?.({block:'start'});
@@ -2389,7 +2556,11 @@ function download(blob,name) {
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
 
-function citation(item,index) {
+async function loadMarkdown() {
+  lexer||=await import('/solo-markdown.js').then(module=>module.lexer).catch(()=>null);
+}
+
+function citation(item,index,readonly=false) {
   const details=document.createElement('details');
   details.className='evidence';
   const title=document.createElement('summary');
@@ -2418,6 +2589,12 @@ function citation(item,index) {
     link.rel='noopener noreferrer';
     link.textContent=item.kind==='article'?'Open linked article':'Microsoft Learn';
     details.append(link);
+  } else if(readonly||item.outdated) {
+    if(item.outdated) {
+      const note=document.createElement('small');
+      note.textContent='This library has a newer version, so the original file for this answer is no longer available here.';
+      details.append(note);
+    }
   } else {
     const actions=document.createElement('div');
     actions.className='row';
@@ -2625,9 +2802,89 @@ function answerText(turn,report) {
   return report?['# FDE troubleshooting report','## Question',turn.question,'## Answer',answer,'## Run details',runText(turn)].join('\n\n'):answer;
 }
 
-async function offlineAnswer(article) {
-  const diagrams=await Promise.all(Array.from(article.querySelectorAll('.topology'),figure=>charts.get(figure)));
+async function diagramsReady(articles) {
+  const diagrams=await Promise.all(articles.flatMap(article=>Array.from(article.querySelectorAll('.topology'),figure=>charts.get(figure))));
   if(diagrams.some(graph=>!graph))throw Error('Missing diagram');
+}
+
+function cleanCopy(article,target,prefix='') {
+  const output=target.importNode(article,true);
+  output.querySelectorAll('.answer-actions,.reply-tools,.view-tabs,.chart-controls,svg:not(.chart-scene>svg)').forEach(node=>node.remove());
+  output.querySelectorAll('[inert]').forEach(node=>node.removeAttribute('inert'));
+  output.querySelectorAll('details').forEach(node=>node.open=true);
+  output.querySelectorAll('.evidence').forEach((node,index)=>{
+    node.id=`${prefix}source-${index+1}`;
+    node.querySelector('summary').prepend(`[${index+1}] `);
+  });
+  output.querySelectorAll('.claim button').forEach(button=>{
+    const link=target.createElement('a');
+    link.textContent=button.textContent;
+    link.href=`#${prefix}source-${button.textContent.slice(1,-1)}`;
+    button.replaceWith(link);
+  });
+  output.querySelectorAll('button').forEach(button=>button.remove());
+  output.querySelectorAll('.evidence a').forEach(link=>link.textContent=link.href);
+  output.querySelectorAll('.chart-scene>svg').forEach(chart=>chart.removeAttribute('style'));
+  return output;
+}
+
+async function printTurns(articles,title) {
+  await diagramsReady(articles);
+  const root=element('print-root');
+  const heading=document.createElement('small');
+  heading.textContent=`Azure FDE · Exported ${new Date().toLocaleString()}`;
+  root.replaceChildren(heading,...articles.map((article,index)=>{
+    const copy=cleanCopy(article,document,`print-${index}-`);
+    copy.querySelectorAll('.evidence').forEach(node=>{
+      const line=document.createElement('p');
+      line.className='source-line';
+      line.id=node.id;
+      line.append(node.querySelector('summary').textContent);
+      const link=node.querySelector('a');
+      if(link)line.append(' ',link);
+      node.replaceWith(line);
+    });
+    // Arrowheads refer to IDs, and the hidden originals on the page use the same ones.
+    copy.querySelectorAll('.chart-scene>svg').forEach((chart,position)=>{
+      for(const marker of chart.querySelectorAll('marker')) {
+        const id=`print-${index}-${position}-${marker.id}`;
+        for(const side of ['marker-start','marker-end'])
+          chart.querySelectorAll(`[${side}="url(#${marker.id})"]`).forEach(line=>line.setAttribute(side,`url(#${id})`));
+        marker.id=id;
+      }
+    });
+    return copy;
+  }));
+  await Promise.all(Array.from(root.querySelectorAll('.component image'),image=>new Promise(done=>{
+    const picture=new Image();
+    picture.onload=picture.onerror=done;
+    picture.src=image.getAttribute('href');
+  })));
+  const theme=document.documentElement.dataset.theme,name=document.title;
+  const finish=()=>{
+    document.body.classList.remove('printing');
+    document.documentElement.dataset.theme=theme;
+    document.title=name;
+    root.replaceChildren();
+  };
+  document.documentElement.dataset.theme='light';
+  document.body.classList.add('printing');
+  document.title=('Azure FDE - '+title).replace(/[\\/:*?"<>|]+/g,' ').slice(0,90).trim();
+  window.addEventListener('afterprint',finish,{once:true});
+  window.print();
+}
+
+async function exportChat(target) {
+  const articles=Array.from(element(target).querySelectorAll('.turn'));
+  if(!articles.length)return;
+  try { await printTurns(articles,articles[0].querySelector('.question-text').textContent); }
+  catch { message('Could not prepare the PDF. Please retry.',true); }
+}
+element('export-chat').onclick=()=>exportChat('turns');
+element('admin-export').onclick=()=>exportChat('admin-turns');
+
+async function offlineAnswer(article) {
+  await diagramsReady([article]);
   const report=document.implementation.createHTMLDocument('Azure FDE');
   const charset=report.createElement('meta');
   charset.setAttribute('charset','utf-8');
@@ -2648,23 +2905,7 @@ async function offlineAnswer(article) {
     @media print {.chart-scene>svg {width:100%;max-height:65vh}.topology {print-color-adjust:exact}}
   `;
   report.head.append(policy,viewport,styles);
-  const output=report.importNode(article,true);
-  output.querySelectorAll('.answer-actions,.reply-tools,.view-tabs,.chart-controls,svg:not(.chart-scene>svg)').forEach(node=>node.remove());
-  output.querySelectorAll('[inert]').forEach(node=>node.removeAttribute('inert'));
-  output.querySelectorAll('details').forEach(node=>node.open=true);
-  output.querySelectorAll('.evidence').forEach((node,index)=>{
-    node.id=`source-${index+1}`;
-    node.querySelector('summary').prepend(`[${index+1}] `);
-  });
-  output.querySelectorAll('.claim button').forEach(button=>{
-    const link=report.createElement('a');
-    link.textContent=button.textContent;
-    link.href=`#source-${button.textContent.slice(1,-1)}`;
-    button.replaceWith(link);
-  });
-  output.querySelectorAll('button').forEach(button=>button.remove());
-  output.querySelectorAll('.evidence a').forEach(link=>link.textContent=link.href);
-  output.querySelectorAll('.chart-scene>svg').forEach(chart=>chart.removeAttribute('style'));
+  const output=cleanCopy(article,report);
   const images=new Map();
   await Promise.all(Array.from(output.querySelectorAll('.component image'),async image=>{
     const source=image.getAttribute('href');
@@ -2697,13 +2938,14 @@ function manualCopy(text) {
   field.select();
 }
 
-function answerActions(article,id) {
+function answerActions(article,turn,readonly) {
+  const id=turn.id;
   const actions=document.createElement('div');
   actions.className='answer-actions';
-  for(const [icon,label,mode] of [['copy','Copy answer','answer'],['clipboard-list','Copy report','report'],['download','Download answer','html']]) {
+  for(const [icon,label,mode] of [['copy','Copy answer','answer'],['clipboard-list','Copy report','report'],['download','Download answer','html'],['file-text','Export PDF','pdf']]) {
     const button=document.createElement('button');
     button.type='button';
-    button.title=mode==='html'?'Offline HTML with diagrams and evidence':mode==='report'?'Question, answer, evidence and run details':'Answer and source links';
+    button.title=mode==='pdf'?'Choose Save as PDF in the print window':mode==='html'?'Offline HTML with diagrams and evidence':mode==='report'?'Question, answer, evidence and run details':'Answer and source links';
     button.append(glyph(icon),label);
     button.onclick=async()=>{
       const sequence=epoch;
@@ -2711,9 +2953,10 @@ function answerActions(article,id) {
       try {
         const file=mode==='html'?await offlineAnswer(article):null;
         if(sequence!==epoch||!article.isConnected)return;
-        const current=await api(`${turnPath}/${id}`);
+        const current=readonly?turn:await api(turnUrl(id));
         if(sequence!==epoch||!article.isConnected)return;
         if(current.status!=='answered'||current.id!==id)return chatUnavailable();
+        if(mode==='pdf')return await printTurns([article],current.question);
         if(file)return download(file,'fde-answer.html');
         const text=answerText(current,mode==='report');
         try { await navigator.clipboard.writeText(text); }
@@ -2732,31 +2975,40 @@ function answerActions(article,id) {
 
 function searchMethods(turn) {
   const labels={keyword:'Keyword',hybrid:'Semantic hybrid',agentic:'Agentic (medium)',topic:'Topic graph',entity:'Entity graph and semantic hybrid'};
-  return Object.entries(turn.methods||{}).map(([key,used])=>`${names([key])}: ${used.map(method=>labels[method]).join(', ')}`).join('; ');
+  return Object.entries(turn.methods||{}).map(([key,used])=>`${names([key],turn.labels)}: ${used.map(method=>labels[method]).join(', ')}`).join('; ');
 }
 
-function renderTurn(turn) {
+function renderTurn(turn,target='turns') {
+  const readonly=target!=='turns';
   const article=document.createElement('article');
+  article.className='turn';
   const question=document.createElement('p');
   question.className='question-text';
+  question.dir='auto';
   question.textContent=turn.question;
   const heading=document.createElement('h3');
   heading.append(glyph('agent'),turn.failed.length?'Answer withheld':turn.report||turn.claims.length?'Azure FDE':'No matching evidence');
   article.append(question,heading);
+  if(turn.saved===false&&turn.status==='answered') {
+    const notice=document.createElement('p');
+    notice.className='notice';
+    notice.textContent='This answer could not be saved to your history. Copy or export it if you need it later.';
+    article.append(notice);
+  }
   if(turn.retrieval==='out_of_scope') {
     const notice=document.createElement('p');
     notice.textContent=turn.report;
     article.append(notice);
-    element('turns').append(article);
+    element(target).append(article);
     return;
   }
   if(turn.report||turn.claims.length) {
     const label=document.createElement('small');
     label.textContent=answerLabel(turn);
-    article.append(label,answerActions(article,turn.id));
+    article.append(label,answerActions(article,turn,readonly));
   }
   drawViews(article,turn);
-  const evidence=turn.citations.map(citation);
+  const evidence=turn.citations.map((item,index)=>citation(item,index,readonly));
   if(turn.report)article.append(renderReport(turn,evidence));
   for(const claim of turn.claims) {
     const paragraph=document.createElement('p');
@@ -2773,13 +3025,14 @@ function renderTurn(turn) {
   }
   const activity=document.createElement('dl');
   activity.className='activity';
-  const failures=turn.failed.map(item=>`${names([item.id])}: ${item.reason.replaceAll('_',' ')}`).join('; ');
-  for(const [label,value] of [['Selected',names(turn.selected)],['Searched',names(turn.searched)],['Failed',failures||'None'],['Cited',names(turn.cited)],
+  const listed=ids=>names(ids,turn.labels);
+  const failures=turn.failed.map(item=>`${listed([item.id])}: ${item.reason.replaceAll('_',' ')}`).join('; ');
+  for(const [label,value] of [['Selected',listed(turn.selected)],['Searched',listed(turn.searched)],['Failed',failures||'None'],['Cited',listed(turn.cited)],
     ['Trace ID',turn.trace_id],
     ['Research',turn.stages?.research],['Synthesis',turn.stages?.report],['Repair',turn.stages?.repair],
     ['Failure stage',turn.stages?.failed],['Reason',turn.stages?.cause],['Delivery',turn.stages?.delivery],
     ['Retrieval',graphNames[turn.retrieval]],['Search method',searchMethods(turn)],['Search time',turn.elapsed_ms!=null?`${turn.elapsed_ms} ms`:''],
-    ['No match',turn.unmatched?.length?names(turn.unmatched):'']]) {
+    ['No match',turn.unmatched?.length?listed(turn.unmatched):'']]) {
     if(!value)continue;
     const key=document.createElement('dt');
     const text=document.createElement('dd');
@@ -2795,7 +3048,7 @@ function renderTurn(turn) {
   const summary=document.createElement('summary');
   summary.append('Source activity',glyph('chevron-right'));
   trace.append(summary,activity);
-  if(policy&&turn.retrieval==='topic'&&turn.status==='answered') {
+  if(policy&&!readonly&&turn.retrieval==='topic'&&turn.status==='answered') {
     const compare=document.createElement('button');
     compare.type='button';
     compare.append(glyph('arrow-up-down'),'Compare coverage');
@@ -2832,7 +3085,7 @@ function renderTurn(turn) {
   }
   tools.append(trace);
   article.append(tools);
-  element('turns').append(article);
+  element(target).append(article);
 }
 
 function chatUnavailable() {
@@ -2860,14 +3113,15 @@ async function readTurn(sequence) {
       chatStatus('Paused');
       return;
     }
-    const history=await Promise.all(turns.map(id=>api(`${turnPath}/${id}`)));
+    const history=await Promise.all(turns.map(id=>api(turnUrl(id))));
     if(sequence!==epoch)return;
     element('turns').replaceChildren();
-    history.forEach(renderTurn);
+    history.forEach(item=>renderTurn(item));
     renderTurn(turn);
     if(turn.status==='answered') {
       turns.push(turn.id);
       active=null;
+      savedChat=turn.saved?turn.chat:null;
       element('question').value='';
       rememberChat();
       chatStatus('');
@@ -2892,6 +3146,8 @@ element('composer').onsubmit=async event=>{
   if(!deep&&'learn' in sources&&!element('topic').value)return openSources('Choose a Microsoft Learn topic.');
   const data={question,sources,reply_to:turns.at(-1)};
   if(options.trace_notice)data.trace_notice=options.trace_notice;
+  if(options.history)data.history_notice=options.history.notice;
+  if(savedChat&&data.reply_to)data.chat=savedChat;
   if(deep)data.deep_research=true;
   if(graph)data.graph=graph;
   if(!deep&&'learn' in sources)data.learn_topic=element('topic').value;
@@ -2957,7 +3213,7 @@ element('new-chat').onclick=()=>run(async()=>{
 element('export-answer').onclick=async()=>{
   const sequence=epoch;
   try {
-    const answer=await api(`${turnPath}/${turns.at(-1)}`);
+    const answer=await api(turnUrl(turns.at(-1)));
     if(sequence===epoch)download(new Blob([JSON.stringify(answer,null,2)],{type:'application/json'}),'fde-answer.json');
   } catch { if(sequence===epoch)chatUnavailable(); }
 };
@@ -2979,6 +3235,70 @@ element('ask-tab').onclick=()=>run(async()=>{
   showView(true);
   message('');
   if(!active)questionBox.focus();
+});
+function renderReviews() {
+  const person=element('admin-user').value;
+  const list=element('admin-chats');
+  list.replaceChildren();
+  for(const chat of reviewed.chats) {
+    if(person&&chat.user!==person)continue;
+    const row=document.createElement('button');
+    row.className='saved-chat';
+    const text=document.createElement('span');
+    text.className='grow';
+    const title=document.createElement('strong');
+    title.dir='auto';
+    title.textContent=chat.title;
+    const detail=document.createElement('small');
+    detail.textContent=[chat.name||chat.user,Object.values(chat.sources).join(', ')].join(' / ');
+    text.append(title,detail);
+    row.append(text,chatTime(chat.updated));
+    row.onclick=()=>run(async()=>{
+      let found;
+      try { found=await api(`/api/admin/chats/${chat.user}/${chat.id}`); }
+      catch(error) {
+        if(error!==404)throw error;
+        await loadReviews();
+        return message('The user deleted that chat, or it expired.',true);
+      }
+      await loadMarkdown();
+      element('admin-turns').replaceChildren();
+      element('admin-person').textContent=[found.name||found.user,new Date(found.updated*1000).toLocaleString()].join(' / ');
+      found.turns.forEach(turn=>renderTurn(turn,'admin-turns'));
+      element('admin-list').hidden=true;
+      element('admin-chat').hidden=false;
+      element('admin-view').scrollTop=0;
+      message('');
+    });
+    list.append(row);
+  }
+  if(!list.childElementCount)list.textContent='No saved chats yet.';
+}
+
+async function loadReviews() {
+  const person=element('admin-user').value;
+  reviewed=await api('/api/admin/chats');
+  const people=new Map();
+  for(const chat of reviewed.chats)if(!people.has(chat.user))people.set(chat.user,chat.name||chat.user);
+  choices('admin-user',Object.fromEntries(people),people.has(person)?person:'','All users');
+  element('admin-note').textContent=`Chats from all users in the last ${reviewed.days} days. Each time you open one, it is logged. Chats deleted by a user are not shown.`;
+  element('admin-turns').replaceChildren();
+  element('admin-chat').hidden=true;
+  element('admin-list').hidden=false;
+  renderReviews();
+}
+element('admin-user').onchange=renderReviews;
+element('admin-back').onclick=()=>{
+  element('admin-turns').replaceChildren();
+  element('admin-chat').hidden=true;
+  element('admin-list').hidden=false;
+};
+element('admin-tab').onclick=()=>run(async()=>{
+  if(active)return message('Finish or cancel the current question first.');
+  await loadReviews();
+  element('turns').replaceChildren();
+  showView(false,true);
+  message('');
 });
 element('knowledge-tab').onclick=()=>run(async()=>{
   if(active)return message('Finish or cancel the current question first.');

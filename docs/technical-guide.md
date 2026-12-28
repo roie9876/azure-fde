@@ -67,7 +67,8 @@ python3 finish-setup.py rg-azure-fde
 | `storageNetwork` | `Private` | `Public` removes the virtual network and private endpoints and enables entity graphs |
 | `appServiceSize` | `B1` | One plan for both apps |
 | `answerModel` | `gpt-6.3-astra` | Used by the website chat and the research agent: `gpt-6.3-astra`, `gpt-6.1-sol`, `gpt-5.4` or `gpt-5.4-mini`. `gpt-5.4-mini` is always deployed for documents and search planning |
-| `recordConversations` | `Yes` | Records questions and answers in Application Insights and the Foundry agent traces |
+| `chatHistoryDays` | `90` | Days to keep each chat after its last answer, up to 3650. `0` turns saved chats off |
+| `recordConversations` | `No` | `Yes` also records questions and answers in Application Insights and the Foundry agent traces |
 | `answerCapacity` | `300` | Thousands of tokens per minute for the answer model, subject to quota |
 | `chatCapacity`, `embeddingCapacity` | `200` | Thousands of tokens per minute, subject to quota |
 
@@ -77,7 +78,7 @@ Services call each other with managed identities. Storage, search and Foundry ha
 
 | Identity | Access |
 | --- | --- |
-| Configuration (`id-fde-config-*`) | Write originals and the catalog, send queue messages, manage search indexes |
+| Configuration (`id-fde-config-*`) | Write originals, the catalog and saved chats, send queue messages, manage search indexes |
 | Reader (`id-fde-read-*`) | Read extracted text, the catalog and indexes, use the chat model, call the research agent |
 | Ingestion (`id-fde-ingest-*`) | Read originals, write extracted text, the catalog and indexes, process the queue, use the models |
 | Research agent | Use the chat model and publish telemetry. No access to documents or search |
@@ -87,7 +88,7 @@ Services call each other with managed identities. Storage, search and Foundry ha
 | --- | --- |
 | `FDE.User` | Ask questions and add personal documents when the administrator allows them |
 | `FDE.KnowledgeManager` | Prepare shared libraries |
-| `FDE.Admin` | Policies and approvals, only for the nominated administrator |
+| `FDE.Admin` | Policies, approvals and all saved chats, only for the nominated administrator |
 
 To hand administration to someone else, assign them `FDE.Admin` and set `FDE_INITIAL_ADMIN_ID` to their Entra object ID on both apps.
 
@@ -118,9 +119,11 @@ Agentic is also the fallback. [Graphs](../fde/graphs.py) use the Azure AI Search
 ## Privacy and network
 
 - The website, search and Foundry have public HTTPS endpoints protected by Entra ID. With private storage, documents are reachable only through the virtual network.
-- Questions and answers **are recorded by default** (`recordConversations`), in clear text, for anyone who can read the Application Insights resource, regardless of library permissions. The website records every turn as `fde-enterprise-gateway`; the research agent records the public question it received and its answer. Choose `No` to turn both off. `FDE_TRACE_ENTERPRISE_TURNS` on the website and on the agent must match.
+- **Saved chats** are in the `FdeChats` table of the storage account, which only the website's configuration identity can use through the app's permissions. Azure administrators who give themselves a data role can also read it. The FDE administrator can read every chat, including quotes from libraries they can't open, but can't download the original files there. Each opening adds a `review` row to the same table with the administrator, user, chat and time.
+- Deleting a chat removes its rows at once; Table Storage has no recycle bin. A user who loses access to a library no longer sees chats that used it. The administrator still does, until the chat expires. Failed questions and answers that couldn't be saved aren't in the history.
+- **Application Insights** keeps timings, steps and errors without the text. With `recordConversations` set to `Yes` it also records questions and answers in clear text, for anyone who can read the resource, regardless of library permissions and even after a chat is deleted. `FDE_TRACE_ENTERPRISE_TURNS` on the website and on the agent must match.
 - `FDE_FILE_SCAN_MODE=pilot` means uploads aren't scanned. Only use trusted files.
-- Downloaded answers are ordinary files outside the app's access control.
+- Downloaded answers and exported PDFs are ordinary files outside the app's access control.
 - You can add up to three public article links to a question. The website fetches them without your sign-in. Never paste private or signed links.
 
 ## Settings
@@ -131,6 +134,7 @@ Set these as environment variables on the App Service apps.
 | --- | --- |
 | `FDE_INTERACTIVE_DEPLOYMENT` | Answer model. Must match the name of a deployed model from the `answerModel` list. The setup command gives the research agent the same model |
 | `FDE_ENTERPRISE_RESEARCH` | `1` when the research agent is installed |
+| `FDE_CHAT_DAYS` | Days to keep saved chats. Website only. Remove it to turn saved chats off; chats already saved then stay in the table until you set it again or delete them |
 | `FDE_ENTITY_GRAPHS` | `1` builds entity graphs. Needs public storage |
 | `FDE_GROUP_PLATFORM_ID`, `FDE_GROUP_OPERATIONS_ID` | Groups for shared libraries |
 

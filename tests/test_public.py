@@ -63,12 +63,23 @@ class Installer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(logs, [{'fileSystem': {'level': 'Information'}}] * 2)
 
     def test_recording_reaches_only_the_website(self):
-        self.assertEqual(self.template['parameters']['recordConversations']['defaultValue'], 'Yes')
+        self.assertEqual(self.template['parameters']['recordConversations']['defaultValue'], 'No')
         sites = {item['properties']['siteConfig'] for item in resources(self.template) if item['type'] == 'Microsoft.Web/sites'}
         recorded = [site for site in sites if "'FDE_TRACE_ENTERPRISE_TURNS', if(equals(parameters('recordConversations'), 'Yes'), '1', '0')" in site]
         self.assertEqual(len(recorded), 1)
         self.assertIn("'gateway'", recorded[0])
         self.assertIn('APPLICATIONINSIGHTS_CONNECTION_STRING', recorded[0])
+
+    def test_saved_chats_are_readable_only_by_the_website(self):
+        self.assertEqual(self.template['parameters']['chatHistoryDays']['defaultValue'], 90)
+        chats, = [item['properties']['template']['resources'] for item in resources(self.template)
+                  if item['type'] == 'Microsoft.Resources/deployments' and 'fde-chats-' in item['name']]
+        items = list(chats.values() if isinstance(chats, dict) else chats)
+        grant, = [item for item in items if item['type'] == 'Microsoft.Authorization/roleAssignments']
+        self.assertIn('FdeChats', grant['scope'])
+        self.assertIn('id-fde-config-', grant['properties']['principalId'])
+        sites = [item['properties']['siteConfig'] for item in resources(self.template) if item['type'] == 'Microsoft.Web/sites']
+        self.assertEqual(sum('FDE_CHAT_DAYS' in site for site in sites), 1)
 
     def test_services_use_sign_in_instead_of_keys(self):
         found = {}

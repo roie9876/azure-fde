@@ -138,9 +138,9 @@
           {
             "name": "record",
             "type": "Microsoft.Common.OptionsGroup",
-            "label": "Record questions and answers",
-            "defaultValue": "Yes",
-            "toolTip": "Yes shows each question and answer in the agent traces in Microsoft Foundry and Application Insights, in clear text, to anyone with access to those resources. This can include text from private documents. Users see a notice before they ask.",
+            "label": "Also record questions and answers in Application Insights",
+            "defaultValue": "No",
+            "toolTip": "Chats are always saved in the app, where the administrator can read them. Yes adds a second clear-text copy to Application Insights and the agent traces in Microsoft Foundry, for anyone with access to those resources. Deleting a chat does not remove that copy.",
             "constraints": {
               "allowedValues": [
                 {

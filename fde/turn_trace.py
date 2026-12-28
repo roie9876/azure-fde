@@ -61,8 +61,9 @@ def safe_text(text):
 
 
 class TurnTrace:
-    def __init__(self, processor):
+    def __init__(self, processor, *, text=True):
         self.processor = processor
+        self.text = text
         self.started = time_ns()
         self.context = SpanContext(IDS.generate_trace_id(), IDS.generate_span_id(), False, TraceFlags(TraceFlags.SAMPLED))
 
@@ -87,10 +88,9 @@ class TurnTrace:
             + item['text'] + f" [{item['citation']}]" for item in result['claims'])
         if not answer:
             answer = 'No matching evidence'
+        messages = {**message_fields('input', 'user', question), **message_fields('output', 'assistant', answer)} if self.text else {}
         attributes = {'gen_ai.agent.name': NAME, 'gen_ai.agent.id': NAME, 'gen_ai.operation.name': 'invoke_agent',
-                      **message_fields('input', 'user', question),
-                      **message_fields('output', 'assistant', answer),
-                      'fde.retrieval': result.get('retrieval', 'library'), 'http.request.method': 'POST',
+                      **messages, 'fde.retrieval': result.get('retrieval', 'library'), 'http.request.method': 'POST',
                       'http.response.status_code': 500 if failed else 200}
         if failed:
             attributes['fde.failure_reason'] = reason
@@ -104,7 +104,7 @@ class TurnTrace:
         return f'{self.context.trace_id:032x}'
 
 
-def turn_recorder(stack):
+def turn_recorder(stack, *, text=True):
     from functools import partial
     from azure.monitor.opentelemetry.exporter import AzureMonitorTraceExporter
     from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -112,4 +112,4 @@ def turn_recorder(stack):
     exporter = AzureMonitorTraceExporter(disable_offline_storage=True)
     processor = BatchSpanProcessor(exporter, schedule_delay_millis=1000)
     stack.callback(processor.shutdown)
-    return partial(TurnTrace, processor)
+    return partial(TurnTrace, processor, text=text)

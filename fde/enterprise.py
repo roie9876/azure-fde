@@ -92,7 +92,7 @@ def create_app(database=None, *, scan=None, analyzer=None, index=None, group_ids
     return _gateway(auth, database, scan=scan, analyzer=analyzer, index=index, group_ids=group_ids, learn=learn, model=model)
 
 
-def _gateway(auth, database, *, scan, group_ids, analyzer=None, index=None, learn=dialogue.offline_learn, model=None):
+def _gateway(auth, database, *, scan, group_ids, analyzer=None, index=None, learn=dialogue.offline_learn, model=None, history=None):
     from .jobs import Jobs, Workers
 
     if (os.getenv("FDE_RUN_LIVE") != "0" or os.getenv("FDE_PILOT_LIVE", "0") != "0"
@@ -103,7 +103,7 @@ def _gateway(auth, database, *, scan, group_ids, analyzer=None, index=None, lear
     workers = Workers(jobs, rehearsal)
     catalog = SourceCatalog(jobs.path.with_suffix(".knowledge.db"), auth.tenant, auth.audience, group_ids=group_ids)
     library = Library(catalog, analyzer=analyzer, index=index)
-    chat = dialogue.Dialogue(library, learn=learn, model=model)
+    chat = dialogue.Dialogue(library, learn=learn, model=model, history=history)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -178,7 +178,8 @@ def workspace_routes(auth, library, chat, lifespan, *, scan=None, analyzer=None,
         user = current_user.get()
         with catalog.transaction() as connection:
             policy = catalog.policy(connection)
-        return dict(roles=sorted(user.roles), permissions=sorted(permissions(user, personal_sources=policy.personal_sources)), offline=not azure)
+        result = dict(roles=sorted(user.roles), permissions=sorted(permissions(user, personal_sources=policy.personal_sources)), offline=not azure)
+        return dict(result, chat_history=True) if chat.history else result
 
     @app.get("/api/knowledge/policy")
     def connector_policy():

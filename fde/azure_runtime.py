@@ -27,6 +27,7 @@ from .azure_storage import AzureStorage, Copies
 from .external import ConnectorTrust, ExternalSources, approved_locations, github_assertion
 from .foundry_index import FoundryIndex
 from .graphs import CONTAINER, ROUTING, GraphWriter, ManagedGraphs, RetrievalChoice
+from .history import History, TableRows
 from .identity import EnterpriseEntra
 from .ingestion import ANALYZER_VERSION, LibraryAnalyzer
 from .onboarding import GROUPS
@@ -280,16 +281,23 @@ def create_gateway():
         stack.push_async_callback(client.aclose)
         research = partial(hosted_research, client, model.credential, os.environ['FDE_ACCOUNT'])
     recorder = None
-    if os.getenv('FDE_TRACE_ENTERPRISE_TURNS') == '1':
+    record_text = os.getenv('FDE_TRACE_ENTERPRISE_TURNS') == '1'
+    if record_text or os.getenv('APPLICATIONINSIGHTS_CONNECTION_STRING'):
         from .turn_trace import turn_recorder
-        recorder = turn_recorder(stack)
+        recorder = turn_recorder(stack, text=record_text)
+    history = None
+    if days := os.getenv('FDE_CHAT_DAYS'):
+        history = History(TableRows(catalog.store), catalog.installation, days=int(days))
     chat = dialogue.Dialogue(library, learn=read_learn, model=model, collections=catalog, research=research,
-                             image_reader=library.question_images, recorder=recorder)
+                             image_reader=library.question_images, recorder=recorder, record_text=record_text, history=history)
     stack.push_async_callback(chat.close)
+    operations = [('maintenance', library.maintain, 5)]
+    if history:
+        operations.append(('chat_cleanup', lambda: asyncio.to_thread(history.sweep), 600))
 
     @asynccontextmanager
     async def lifespan(app):
-        async with background(stack, 'gateway', ('maintenance', library.maintain, 5)):
+        async with background(stack, 'gateway', *operations):
             yield
 
     return enterprise.workspace_routes(auth, library, chat, lifespan, azure=True, proxy_peer=app_service_peer())

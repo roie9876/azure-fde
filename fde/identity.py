@@ -17,6 +17,14 @@ class User:
     roles: frozenset[str]
     expires: int
     groups: frozenset[str] = frozenset()
+    name: str = ''
+
+
+def display_name(claims):
+    """For showing whose chat it is. Never used for access decisions."""
+    name, login = (value.strip()[:120] if isinstance(value := claims.get(key), str) else ''
+                   for key in ('name', 'preferred_username'))
+    return f'{name} ({login})' if name and login and name != login else name or login
 
 
 def signed_groups(claims):
@@ -101,7 +109,7 @@ class Entra:
                     or not isinstance(claims.get("roles"), list) or not all(isinstance(role, str) for role in claims["roles"])):
                 raise HTTPException(403, "Workspace access required.")
             owner = f"{self.tenant}:{self.audience}:{UUID(subject)}"
-            return User(owner, self.authorized_roles(claims), int(claims["exp"]), signed_groups(claims))
+            return User(owner, self.authorized_roles(claims), int(claims["exp"]), signed_groups(claims), display_name(claims))
         except (jwt.PyJWTError, ValueError, TypeError, OSError):
             raise HTTPException(401, "Microsoft sign-in required.") from None
 
@@ -155,7 +163,7 @@ class EnterpriseEntra(Entra):
 def permissions(user, *, personal_sources=False):
     actions = set()
     if EnterpriseEntra.ADMIN in user.roles:
-        actions.update(("configure_connectors", "compare_topics"))
+        actions.update(("configure_connectors", "compare_topics", "review_chats"))
     if EnterpriseEntra.MANAGER in user.roles:
         actions.add("publish_shared")
     if EnterpriseEntra.USER in user.roles:
