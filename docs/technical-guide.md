@@ -23,7 +23,7 @@ flowchart LR
     Worker -->|write index| Search[(Azure AI Search)]
     Web -->|query| Search
     Web -->|chat model| Foundry
-    Web -->|public question only| Agent["Research agent<br/>Foundry Hosted Agent"]
+    Web -->|public questions and earlier public turns| Agent["Research agent<br/>Foundry Hosted Agent"]
     Agent --> Learn[Microsoft Learn]
     Agent -->|chat model| Foundry
 ```
@@ -34,7 +34,7 @@ flowchart LR
 | Document worker | [azure_library.py](../fde/azure_library.py), [ingestion.py](../fde/ingestion.py) | Extracts text with Azure Content Understanding, creates embeddings and the index |
 | Research agent | [hosted/enterprise.py](../hosted/enterprise.py), [research/](../research) | Answers public Azure questions from Microsoft Learn |
 
-**How sources are combined.** With no library selected, the question goes directly to the research agent, so use public wording. With a library only, no public research runs. With a library and Microsoft Learn, the website writes a public technical brief for the agent and then combines both results. The agent has no access to storage or search and never receives your files or the original private question.
+**How sources are combined.** With no library selected, the question goes directly to the research agent, so use public wording. Follow-ups in that chat also send up to three earlier questions and answers. With a library only, no public research runs. With a library and Microsoft Learn, the website writes a public technical brief for the agent and then combines both results. The agent has no access to storage or search and never receives your files or the original private question.
 
 **Citations.** The website checks that every citation matches a retrieved passage, and withholds the answer if one repair can't fix it. This checks the reference, not whether the advice is right.
 

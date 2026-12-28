@@ -21,20 +21,35 @@ from opentelemetry.trace import SpanKind, StatusCode
 
 from fde import learn
 from fde.runtime import FOUNDRY_SCOPE, RESEARCH_PHASES, SourceError, public_question
-from research import solo, topology
+from research import focused, solo, topology
 from research.runner import JOB_SECONDS, Research, body, prepare
 
 
 NAME = 'fde-enterprise-research'
 
 
+def earlier_turns(turns):
+    if (not isinstance(turns, list) or not 1 <= len(turns) <= 3
+            or any(not isinstance(turn, dict) or turn.keys() != {'question', 'answer'}
+                   or not all(isinstance(value, str) for value in turn.values())
+                   or not 1 <= len(turn['question']) <= 4000 or len(turn['answer']) > 8000 for turn in turns)):
+        raise ValueError('Expected up to three earlier public turns.')
+    context = []
+    for turn in turns:
+        public_question(turn['question'])
+        context += [item.model_dump() for item in focused.follow_up(turn['question'], dict(text=turn['answer']))]
+    return context
+
+
 def public_request(data):
-    if (not isinstance(data, dict) or set(data) != {'public_question'}
+    if (not isinstance(data, dict) or not {'public_question'} <= data.keys() <= {'public_question', 'earlier'}
             or not isinstance(data['public_question'], str) or not 1 <= len(data['public_question'].strip()) <= 4000):
         raise ValueError('Expected one public question.')
     question = data['public_question'].strip()
     public_question(question)
     payload = dict(question=question, public_metered=True, include_topology=True)
+    if 'earlier' in data:
+        payload['context'] = earlier_turns(data['earlier'])
     prepare(payload)
     return payload
 

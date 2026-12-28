@@ -1875,6 +1875,38 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(recorder.return_value.finish.call_count, 2)
         self.assertEqual(chat.turns[ticket['id']].status, 'failed')
 
+    async def test_public_follow_up_carries_only_earlier_public_turns(self):
+        from fde import dialogue
+
+        source = 'a' * 32
+        library = Mock(graphs=None)
+        research = AsyncMock(return_value=dict(report='A table holds 400 routes [MS1:P1].', passages=[dict(
+            ref='MS1:P1', title='Limits', url=dialogue.GUIDES['Azure Backup'], quote='Routes')]))
+        chat = dialogue.Dialogue(library, model=AsyncMock(), collections=Mock(connectors=None), research=research)
+        self.addAsyncCleanup(chat.close)
+        first = 'what is the max UDR in azure subnet'
+        ticket = await chat.submit(self.member, dialogue.Ask(question=first))
+        await chat.turns[ticket['id']].task
+        self.assertNotIn('earlier', research.await_args.kwargs)
+        ticket = await chat.submit(self.member, dialogue.Ask(question='are you sure ?', reply_to=ticket['id']))
+        await chat.turns[ticket['id']].task
+        self.assertEqual(research.await_args.args, ('are you sure ?',))
+        self.assertEqual(research.await_args.kwargs['earlier'],
+                         (dict(question=first, answer='A table holds 400 routes.'),))
+        public = chat.turns[ticket['id']]
+        self.assertEqual(len(dialogue.earlier_public(public)), 2)
+        public.result['report'] = 'Contact admin@example.com'
+        self.assertEqual(dialogue.earlier_public(public)[-1], dict(question='are you sure ?', answer=''))
+        public.result['retrieval'] = 'out_of_scope'
+        self.assertEqual(dialogue.earlier_public(public), public.earlier)
+        public.result.pop('retrieval')
+        public.articles = ('https://example.com/article',)
+        public.result['report'] = 'Article text'
+        self.assertEqual(dialogue.earlier_public(public)[-1]['answer'], '')
+        private = dialogue.Turn(self.member.owner, 'Private question', {source: 1, 'learn': 0}, None, None,
+                                status='answered', result=dict(report='Private answer'))
+        self.assertEqual(dialogue.earlier_public(private), ())
+
     async def test_default_research_preserves_the_hosted_report_without_private_search(self):
         from fastapi import HTTPException
         from fde import dialogue

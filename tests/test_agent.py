@@ -104,7 +104,16 @@ class ResearchAgent(unittest.IsolatedAsyncioTestCase):
             for field in ('owner', 'sources', 'context', 'attachments', 'skill_edits', 'question'):
                 reply = await local.post('/invocations', json={'public_question':question, field:'not allowed'})
                 self.assertEqual(reply.status_code, 422)
+            for earlier in ([], 'text', [dict(question='Q')], [dict(question='Q', answer='A', owner='x')],
+                            [dict(question='See https://private.invalid/', answer='A')],
+                            [dict(question='Q', answer='A')] * 4):
+                reply = await local.post('/invocations', json={'public_question':question, 'earlier':earlier})
+                self.assertEqual(reply.status_code, 422)
             run.assert_not_called()
+            follow_up = enterprise.public_request({'public_question':'are you sure ?', 'earlier':[
+                dict(question='what is the max UDR in azure subnet', answer='400 routes.')]})
+            self.assertEqual(follow_up['context'][0]['question'], 'what is the max UDR in azure subnet')
+            self.assertEqual(follow_up['context'][0]['answers'][0]['answer'], '400 routes.')
 
             async def forward(request):
                 self.assertEqual(request.url.host, 'ai-fdek-abcdefgh12345.services.ai.azure.com')

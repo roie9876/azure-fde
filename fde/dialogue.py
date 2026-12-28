@@ -302,6 +302,7 @@ class Turn:
     public_research_question: str | None = None
     articles: tuple[str, ...] = ()
     prior_report: str = ''
+    earlier: tuple[dict, ...] = ()
     id: str = field(default_factory=lambda: uuid4().hex)
     expires: float = field(default_factory=lambda: monotonic() + LIFETIME)
     status: str = 'queued'
@@ -336,6 +337,19 @@ class LearnReader:
         if not markdown or len(markdown) > 2_000_000:
             raise ValueError('Learn evidence unavailable.')
         return dict(name=topic, text=markdown, url=url, updated=now(), source='learn', kind='guidance', generated=False)
+
+
+def earlier_public(turn):
+    """Earlier turns of a chat that never had a library selected."""
+    if turn.sources != {'learn': 0} or turn.status != 'answered' or turn.result.get('retrieval') == 'out_of_scope':
+        return turn.earlier
+    question = split_articles(turn.question)[0]
+    answer = '' if turn.articles else re.sub(r'\s*\[(?:MS|EXT)\d+(?::P\d+)?\]', '', turn.result.get('report') or '')[:8000]
+    try:
+        public_question(answer)
+    except SourceError:
+        answer = ''
+    return (*turn.earlier, dict(question=question, answer=answer))[-3:]
 
 
 def learn_evidence(topic, question, item):
@@ -460,6 +474,7 @@ class Dialogue:
         turn.articles = ()
         turn.previous = ()
         turn.prior_report = ''
+        turn.earlier = ()
         turn.calculation = None
         turn.task = None
         self.turns.pop(turn.id, None)
@@ -555,6 +570,8 @@ class Dialogue:
                 deep_research=request.deep_research, public_research_question=public, articles=articles)
         if previous and prior and prior.result.get('report') and any(key != 'learn' for key in sources):
             turn.prior_report = prior.result['report'][:8000]
+        if prior and public and sources == prior.sources == {'learn': 0}:
+            turn.earlier = earlier_public(prior)
         self.turns[turn.id] = turn
         turn.cleanup = asyncio.get_running_loop().call_later(LIFETIME, self.drop, turn, context=Context())
         self.enqueue(user, turn)
@@ -870,6 +887,8 @@ class Dialogue:
             try:
                 public_question(brief)
                 options = {'traceparent': trace.traceparent} if trace else {}
+                if turn.earlier:
+                    options['earlier'] = turn.earlier
                 failure = 'research_invocation_failed'
                 public = await asyncio.create_task(self.research(brief, progress=progress, **options), context=Context())
                 failure = 'research_evidence_invalid'

@@ -153,7 +153,7 @@ async def read_learn(topic):
             return await dialogue.LearnReader(session, client)(topic)
 
 
-async def hosted_research(client, credential, account, public_question, *, progress=None, traceparent=None):
+async def hosted_research(client, credential, account, public_question, *, progress=None, traceparent=None, earlier=()):
     from httpx_sse import aconnect_sse
 
     endpoint = (f'https://{account}.services.ai.azure.com/api/projects/fde-enterprise'
@@ -164,7 +164,8 @@ async def hosted_research(client, credential, account, public_question, *, progr
         headers['traceparent'] = traceparent
     async with aconnect_sse(client, 'POST', endpoint, params={'api-version':'v1'},
                             headers=headers,
-                            json={'public_question':public_question}, follow_redirects=False) as stream:
+                            json={'public_question':public_question, **({'earlier':list(earlier)} if earlier else {})},
+                            follow_redirects=False) as stream:
         stream.response.raise_for_status()
         async for event in stream.aiter_sse():
             if len(event.data) > 512000:
