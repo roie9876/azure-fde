@@ -128,7 +128,11 @@ _cache: dict[str, tuple[float, tuple[Article, ...]]] = {}
 def collections() -> dict[str, str]:
     paths = COLLECTIONS.copy()
     for name in _products[1].values():
-        slug = name.removeprefix("Azure ").lower().replace(" ", "-")
+        label = name.removeprefix("Azure ")
+        if label.casefold().startswith("microsoft "):
+            label = label.split(" ", 1)[1]
+            name = "Microsoft " + label.title()
+        slug = label.lower().replace(" ", "-")
         if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug):
             paths.setdefault(name, "azure/" + slug)
     return paths

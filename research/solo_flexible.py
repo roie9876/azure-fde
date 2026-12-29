@@ -9,7 +9,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from pydantic import TypeAdapter
 
 from fde.model import ModelUnavailable
-from fde.runtime import SourceError, public_question
+from fde.runtime import QUESTION_LIMIT, SourceError, public_question
 from fde.vendors import SOURCE
 from research import editor_design, fde_public, solo
 
@@ -90,7 +90,7 @@ def resolve_citations(text, articles, evidence):
 
 def conversation(question, context):
     solo.check_access()
-    if not 1 <= len(question.strip()) <= 4000:
+    if not 1 <= len(question.strip()) <= QUESTION_LIMIT:
         raise SourceError('Provide one short public or synthetic design question.')
     public_question(question)
     history = []

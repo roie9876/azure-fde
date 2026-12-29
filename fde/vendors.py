@@ -36,6 +36,7 @@ TERMS = Path(__file__).with_name('vendor_terms.txt')
 MAX_BYTES = 4_000_000
 RESULTS = 10
 ORACLE_HOME = 'https://docs.oracle.com/en-us/iaas/Content/home.htm'
+EDITOR_GUIDE = re.compile(r'https://code\.visualstudio\.com/docs/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+){1,7}')
 
 
 class SourceUnavailable(ValueError):
@@ -73,7 +74,9 @@ def is_source(ref, url):
         return bool(AZURE_PRICES.fullmatch(url))
     if not vendor or not isinstance(url, str) or not re.fullmatch(PASSAGE, ref):
         return False
-    return learn.is_guide_url(url) if vendor == 'azure' else clean_url(vendor, url) == url
+    if vendor == 'azure':
+        return learn.is_guide_url(url) or bool(EDITOR_GUIDE.fullmatch(url))
+    return clean_url(vendor, url) == url
 
 
 @cache

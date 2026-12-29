@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import Header, HTTPException, Query
-from pydantic import BaseModel, Field, StrictInt, UUID4
+from pydantic import BaseModel, Field, StrictInt, UUID4, model_validator
 
 from . import history as saved_chats
 from . import learn as documentation
@@ -21,7 +21,7 @@ from .graph_checks import Digest, cited_path
 from .identity import require_action
 from .ingestion import IngestionError
 from .library import unavailable
-from .runtime import REPORT_MODELS, RESEARCH_PHASES, SCOPE_MESSAGE, SourceError, now, public_question, redact_credentials, shareable
+from .runtime import QUESTION_LIMIT, REPORT_MODELS, RESEARCH_PHASES, SCOPE_MESSAGE, ResearchFailure, SourceError, now, public_question, redact_credentials, shareable
 from .vendors import SOURCE, is_source, out_of_scope
 
 
@@ -70,7 +70,7 @@ class TopicComparison(Input):
 
 
 class Ask(Input):
-    question: str = Field(min_length=1, max_length=4000)
+    question: str = Field(min_length=1, max_length=QUESTION_LIMIT)
     trace_notice: str | None = None
     history_notice: str | None = None
     chat: UUID4 | None = None
@@ -154,10 +154,35 @@ class ResearchStep(Input):
 class ResearchTiming(Input):
     stage: str = Field(pattern='^[a-z_]{1,40}$')
     ms: float = Field(ge=0, allow_inf_nan=False)
+    phase: str | None = Field(default=None, pattern='^[a-z_]{1,40}$')
+    failure: str | None = Field(default=None, pattern='^[a-z_0-9]{1,40}$')
+
+
+class ResearchGuide(Input):
+    source: str = Field(pattern=rf'^{SOURCE}\d+$')
+    url: str
+    passages: int = Field(ge=0)
+    cited: bool
+
+    @model_validator(mode='after')
+    def check_publisher(self):
+        if not is_source(f'{self.source}:P1', self.url):
+            raise ValueError('Unknown documentation source.')
+        return self
+
+
+class ResearchDiscovery(Input):
+    queries: list[Annotated[str, Field(pattern=r'^[A-Za-z0-9 .+#/()-]{1,180}$')]] = Field(max_length=64)
+    query_count: int = Field(ge=0)
+    candidate_count: int = Field(ge=0)
+    read_count: int = Field(ge=0)
+    guides: list[ResearchGuide] = Field(max_length=64)
 
 
 class ResearchRun(Input):
     depth: Literal['quick', 'standard', 'design']
+    incomplete: bool | None = None
+    discovery: ResearchDiscovery | None = None
     seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     lead: int | None = Field(default=None, ge=0)
     reviewer: int | None = Field(default=None, ge=0)
@@ -320,7 +345,7 @@ class Turn:
     result: dict = field(default_factory=dict)
 
     def search_question(self):
-        return '\n'.join((self.question, *reversed(self.previous)))[:4000]
+        return '\n'.join((self.question, *reversed(self.previous)))[:QUESTION_LIMIT]
 
 
 def tag(source):
@@ -1025,14 +1050,20 @@ class Dialogue:
                 if public.get('out_of_scope') is True:
                     return out_of_scope(options['vendors']) if self.skills else SCOPE_MESSAGE, [], True
                 report, passages = research_evidence(public, allow_quick=public_only)
-                synthesis['research'] = 'completed'
                 failure = 'research_details_invalid'
                 if public_only:
                     result.update(research_details(public))
                 elif 'run' in public:
                     result['run'] = ResearchRun.model_validate(public['run']).model_dump(exclude_none=True)
                     synthesis['research_tools'] = result['run'].get('tools', 0)
+                synthesis['research'] = 'incomplete' if result.get('run', {}).get('incomplete') else 'completed'
                 return report, passages, False
+            except ResearchFailure as error:
+                synthesis.update(research='failed', research_tools=error.counts['tools'],
+                                 research_queries=error.counts['queries'], research_guides=error.counts['guides'])
+                if (error.counts['queries'] or error.counts['guides']) and 'learn' not in result['searched']:
+                    result['searched'].append('learn')
+                raise PublicResearchFailed(error.code if error.code != 'other' else failure) from None
             except PublicResearchFailed:
                 raise
             except Exception:
@@ -1205,7 +1236,8 @@ class Dialogue:
                     result['retrieval'] = 'articles' if articles else 'mixed' if private and report and result.get('report') else 'deep'
                 turn.result = dict(result, claims=claims, cited=cited, unmatched=unmatched)
                 if synthesis:
-                    turn.result['stages'] = dict(synthesis, delivery='ready' if not result['failed'] else 'withheld')
+                    delivery = 'partial' if synthesis.get('research') == 'incomplete' else 'ready'
+                    turn.result['stages'] = dict(synthesis, delivery='withheld' if result['failed'] else delivery)
                 turn.status = 'failed' if result['failed'] else 'answered'
         except HTTPException:
             if turn.task is asyncio.current_task():

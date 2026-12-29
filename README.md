@@ -44,6 +44,12 @@ flowchart LR
 
 It runs in your own Azure subscription. The project's author has no access to it.
 
+### What's new in 1.5.0
+
+For complex designs, the model chooses which official sources to check and when to write the answer. It can search guides it has already opened and retry some interrupted steps without starting over. Detailed investigations can still take several minutes and use more tokens. Check the cited passages before acting on a recommendation.
+
+When research fails, **Source activity** can show the reason and how many queries and guides the agent processed. **Retry** starts a new investigation and can incur additional charges. Administrators can also refresh **All chats** without signing out.
+
 ## Install it in your own Azure
 
 There are two steps: a button and one command. You don't need to install anything on your computer. In our tests the button took 5 to 25 minutes and the command about 15, mostly waiting.

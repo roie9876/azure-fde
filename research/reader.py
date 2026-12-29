@@ -5,6 +5,7 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from functools import cached_property
+from itertools import zip_longest
 from urllib.parse import urljoin, urlsplit
 
 from fde import learn, references, topics, vendor_prices, vendors
@@ -21,6 +22,10 @@ RELATED_LIMIT = 4
 GUIDE_LINK = re.compile(r'(?<!!)\[([^\[\]\n]{1,120})\]\(((?:https://learn\.microsoft\.com/)?'
                         r'[A-Za-z0-9_./-]{1,360}(?:\?[^\s()#]{1,100})?)(?:#[\w-]+)?\)')
 VENDOR_LINK = re.compile(r'(?<!!)\[([^\[\]\n]{1,120})\]\(([^)\s]{1,400})\)')
+
+
+def interleave(groups):
+    return dict.fromkeys(ref for group in zip_longest(*groups) for ref in group if ref is not None)
 
 
 def terms(text):
@@ -156,13 +161,53 @@ class Document:
                     order[sibling] = None
         return list(order)
 
+    def section_order(self, order, focus, context, leading):
+        """Keep the strongest matches, then sample relevant sections before revisiting them."""
+        primary = {}
+        sections = defaultdict(list)
+        headers = set()
+        used = 0
+        for index in order:
+            header, quote = self.rows[index]
+            if len(primary) < leading or used < WINDOW_CHARS // 2:
+                primary[index] = None
+                used += len(quote) + 24 + (0 if header in headers else len(header) + 40)
+                headers.add(header)
+            elif header:
+                sections[header].append(index)
+        if not sections:
+            return order
+        wanted = terms(focus)
+        scores = {}
+        for header in sections:
+            words = terms(header.partition('\n')[0].split(' / ')[-1])
+            if overlap := words & wanted:
+                scores[header] = (len(overlap) / len(words | wanted), len(words & context) / len(words))
+        ranked = sorted(scores, key=scores.get, reverse=True)[:6]
+        def relevance(index):
+            quote = self.rows[index][1]
+            return len(terms(quote) & wanted), -len(quote)
+
+        for header in ranked:
+            remaining = (WINDOW_CHARS - used) // len(ranked) - (0 if header in headers else len(header) + 40)
+            for index in sorted(sections[header], key=relevance, reverse=True):
+                size = len(self.rows[index][1]) + 24
+                if size <= remaining:
+                    primary[index] = None
+                    remaining -= size
+        return [*primary, *(index for index in order if index not in primary)]
+
     def window(self, source, focus, offset, context, *, multiple=False):
+        leading = 1
         if multiple and ';' in focus:
             phrases = dict.fromkeys(part.strip() for part in focus.split(';', 2) if part.strip())
             rankings = [self.ranked(phrase, context) for phrase in phrases]
+            leading = len(rankings)
             order = list(dict.fromkeys(index for group in zip(*rankings) for index in group)) if rankings else range(len(self.rows))
         else:
             order = self.ranked(focus, context) if focus else range(len(self.rows))
+        if multiple and focus:
+            order = self.section_order(order, focus, context, leading)
         window = {}
         headers = set()
         space = WINDOW_CHARS
@@ -188,6 +233,7 @@ class Reader:
         self.document_limit = document_limit
         self.query_results = {}
         self.query_locks = defaultdict(asyncio.Lock)
+        self.link_publishers = ()
         self.context = {word for word in terms(question) if len(word) >= 3 and not word.isdecimal()} - {
             'all', 'any', 'are', 'can', 'from', 'how', 'not', 'our', 'should', 'that', 'this', 'what', 'which', 'will'}
         self.book = references.EvidenceBook({'question': question}, lambda label: None, max_tools=search_limit,
@@ -217,13 +263,19 @@ class Reader:
         menu = await references.documentation_menu(base, local)
         primary = topics.title_query(base, local, menu)
         product = learn.product_name(base, index) or 'Azure'
-        features = references.feature_pages(menu, base, local)
+        features = references.feature_pages(menu, product if self.focused else base, local)
         if self.focused and priority is not None:
             specific = terms(local) - terms(product)
-            for page in features:
-                label = terms(page.title + ' ' + page.url.rsplit('/', 1)[-1])
-                if len(specific & label) >= 2:
-                    priority.append(page)
+            scores = {}
+            for page in menu.values():
+                title = terms(page.title)
+                label = title | terms(page.url.rsplit('/', 1)[-1])
+                overlap = specific & label
+                if len(overlap) >= 2:
+                    scores[page] = (len(overlap), len(specific & title), -len(label))
+            if scores:
+                best = max(scores, key=scores.get)
+                priority.extend(dict.fromkeys([best, *(page for page in features if page in scores)]))
         titles = [product + ' ' + ' '.join(re.findall(r'[A-Za-z0-9-]+', page.title))[:100]
                   for page in features]
         variants = [primary, *titles, *learn.search_queries(base, index)]
@@ -236,7 +288,7 @@ class Reader:
         choices = {}
         prefix = vendors.PREFIXES[vendor]
         for url, title in pages:
-            official = learn.is_guide_url(url or '') if vendor == 'azure' else vendors.clean_url(vendor, url or '') == url
+            official = vendors.is_source(prefix + '1:P1', url or '')
             if not url or not official or ('?' in url and not self.focused):
                 continue
             if url not in self.ids:
@@ -309,16 +361,18 @@ class Reader:
     def unopened_guides(self, topics):
         if len(self.opened) >= self.document_limit:
             return {}
-        wanted = set().union(*(terms(topic) for topic in topics))
-        scores = {}
+        objectives = [terms(topic) for topic in topics if topic]
+        candidates = {}
         for key, page in self.documents.items():
             if key in self.opened:
                 continue
-            words = terms(page.title + ' ' + urlsplit(page.url).path.rsplit('/', 1)[-1])
-            if overlap := wanted & words:
-                scores[key] = (len(overlap), -len(words))
-        ranked = sorted(scores, key=scores.get, reverse=True)
-        return {key: self.documents[key].title for key in ranked[:RESULTS_PER_SEARCH]}
+            candidates[key] = terms(page.title + ' ' + urlsplit(page.url).path.rsplit('/', 1)[-1])
+        rankings = []
+        for wanted in objectives:
+            scores = {key: (len(wanted & words), -len(words)) for key, words in candidates.items() if wanted & words}
+            rankings.append(sorted(scores, key=scores.get, reverse=True)[:RESULTS_PER_SEARCH])
+        ranked = interleave(rankings)
+        return {key: self.documents[key].title for key in list(ranked)[:RESULTS_PER_SEARCH]}
 
     def related_limits(self, recent):
         """Match a delivered prerequisite against a different, already opened guide in either order."""
@@ -380,6 +434,52 @@ class Reader:
         order = sorted(sources, key=lambda url: url not in titles)
         return self.register((url, titles.get(url) or sources[url]) for url in order)
 
+    def linked_publisher(self, url):
+        for vendor in self.link_publishers:
+            if vendors.is_source(vendors.PREFIXES[vendor] + '1:P1', url):
+                return vendor
+        return None
+
+    def find_passages(self, source, terms):
+        """Look up literal terms within one already opened publisher document, retaining its original IDs."""
+        self.check()
+        document = self.documents.get(source)
+        if source not in self.opened or not document or not document.rows:
+            return dict(notice='Open this source with read_doc first.')
+        phrases = list(dict.fromkeys(term.strip().casefold() for term in terms if term.strip()))
+        matches = [[] for _ in phrases]
+        for index, (header, quote) in enumerate(document.rows):
+            body = quote.casefold()
+            for phrase, hits in zip(phrases, matches):
+                if phrase in body:
+                    hits.append(index)
+        def priority(index):
+            quote = document.rows[index][1].casefold()
+            specificity = sum(1 for phrase in phrases if phrase in quote)
+            return -specificity, len(quote), index
+
+        order = interleave(sorted(group, key=priority) for group in matches)
+        if not order:
+            return dict(notice='No literal match in the open guide. Try a different term or use read_doc for headings.')
+        unseen = [index for index in order if f'{source}:P{index + 1}' not in self.evidence]
+        hits = list(dict.fromkeys([*list(order)[:len(phrases)], *unseen, *order]))[:12]
+        neighbors = [index + step for index in hits if not document.rows[index][1].startswith('|')
+                     for step in (-1, 1) if 0 <= index + step < len(document.rows)
+                     and document.rows[index + step][0] == document.rows[index][0]]
+        selected = {}
+        space = WINDOW_CHARS // 2
+        for index in dict.fromkeys([*hits, *neighbors]):
+            header, quote = document.rows[index]
+            cost = len(header) + len(quote) + 40
+            if selected and cost > space:
+                continue
+            ref = f'{source}:P{index + 1}'
+            selected[ref] = dict(header=header, quote=quote)
+            self.evidence[ref] = dict(title=document.title, url=document.url, **selected[ref])
+            space -= cost
+        return dict(source=source, title=document.title, passages=selected, matching_rows=len(order),
+                unseen_matches=sum(f'{source}:P{index + 1}' not in self.evidence for index in unseen))
+
     async def read(self, source, focus='', offset=0):
         self.check()
         document = self.documents.get(source)
@@ -392,7 +492,11 @@ class Reader:
                     return dict(notice='Document limit reached. Revisit an open source or state the gap.')
                 self.opened.add(source)
                 vendor = vendors.vendor_of(source)
-                if vendor == 'azure':
+                if vendor == 'azure' and vendors.EDITOR_GUIDE.fullmatch(document.url):
+                    learn._attempt('markdown_fetch')
+                    html, _ = await vendors.bounded(self.client, 'GET', document.url)
+                    text = vendors.markdown(html)
+                elif vendor == 'azure':
                     text, _ = await learn.fetch_markdown(self.session, document.url, self.client)
                 else:
                     learn._attempt('markdown_fetch')
@@ -401,10 +505,21 @@ class Reader:
                 if not text or len(text) > MAX_DOCUMENT_CHARS:
                     return dict(notice='No readable document. Try another source.')
                 document.rows = list(passages(text, linked=document.links if self.focused else None, base=document.url, vendor=vendor))
+                if self.focused and self.link_publishers:
+                    for _, quote in document.rows:
+                        if len(document.links) >= 500:
+                            break
+                        for label, href in VENDOR_LINK.findall(quote):
+                            url = href.partition('#')[0]
+                            if url.startswith('https://') and url != document.url and self.linked_publisher(url):
+                                document.links.setdefault(url, label)
         packet = document.window(source, focus, offset, self.context, multiple=self.focused)
         if self.focused and document.links:
             opened = {self.documents[key].url for key in self.opened}
-            related = self.register(document.related(focus, self.context, opened), vendors.vendor_of(source))['matches']
+            related = {}
+            for url, label in document.related(focus, self.context, opened):
+                owner = self.linked_publisher(url) or vendors.vendor_of(source)
+                related.update(self.register([(url, label)], owner)['matches'])
             if related:
                 packet['related'] = related
         for ref, passage in packet['passages'].items():

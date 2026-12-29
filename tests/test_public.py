@@ -191,6 +191,7 @@ class FinishSetup(unittest.TestCase):
         self.assertEqual(self.setup.research_agent(Azure(), 'account', b'zip', 'gpt-6.3-astra', '1'), 'agent')
         self.assertIn(b'"FDE_TRACE_ENTERPRISE_TURNS": "1"', sent[1])
         self.assertIn(b'"FDE_DEPLOYMENT": "gpt-6.3-astra"', sent[1])
+        self.assertIn(b'"FDE_DESIGN_V21": "1"', sent[1])
 
     def test_settings_are_kept(self):
         calls = []

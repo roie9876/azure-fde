@@ -649,7 +649,8 @@ progress {width:100%;height:12px;accent-color:var(--cp-link)}
           <div id="dock">
             <form id="composer" autocomplete="off" data-drop>
               <div id="source-pins" aria-label="Selected sources"></div>
-              <textarea id="question" placeholder="Ask Azure FDE..." maxlength="4000" aria-label="Question" dir="auto" required></textarea>
+              <textarea id="question" placeholder="Ask Azure FDE..." data-limit="20000" aria-label="Question" aria-errormessage="question-error" dir="auto" required></textarea>
+              <small id="question-error" role="alert" hidden></small>
               <details id="totals" hidden>
                 <summary>Calculate a column total</summary>
                 <label class="field">Table<select id="table"></select></label>
@@ -675,7 +676,7 @@ progress {width:100%;height:12px;accent-color:var(--cp-link)}
             </form>
             <div id="turn-controls" class="row" hidden>
               <button id="pause-turn"><svg aria-hidden="true"><use href="/icons.svg#pause"/></svg>Pause</button>
-              <button id="resume-turn"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg>Resume</button>
+              <button id="resume-turn"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg><span>Resume</span></button>
               <button id="cancel-turn">Cancel</button>
             </div>
             <div id="chat-status" role="status" aria-live="polite"></div>
@@ -720,7 +721,9 @@ progress {width:100%;height:12px;accent-color:var(--cp-link)}
       </section>
     <section id="admin-view" aria-label="All chats" hidden>
       <div id="admin-list">
-        <div class="row heading"><svg aria-hidden="true"><use href="/icons.svg#messages-square"/></svg><h1 class="grow">All chats</h1></div>
+        <div class="row heading"><svg aria-hidden="true"><use href="/icons.svg#messages-square"/></svg><h1 class="grow">All chats</h1>
+          <button id="refresh-chats" type="button" class="quiet icon" title="Refresh all chats" aria-label="Refresh all chats"><svg aria-hidden="true"><use href="/icons.svg#refresh-cw"/></svg></button>
+        </div>
         <p class="notice" id="admin-note"></p>
         <label id="admin-filter">User<select id="admin-user"></select></label>
         <div id="admin-chats"></div>
@@ -2223,7 +2226,15 @@ function chatStatus(text,failed=false) {
 function resizeComposer() {
   questionBox.style.height='auto';
   questionBox.style.height=questionBox.scrollHeight+'px';
-  element('send').disabled=busy||Boolean(active)||!questionBox.value.trim();
+  const limit=Number(questionBox.dataset.limit);
+  const question=questionBox.value.trim();
+  const excess=Array.from(question).length-limit;
+  const warning=element('question-error');
+  warning.hidden=excess<=0;
+  warning.textContent=excess>0?`Question exceeds the ${limit.toLocaleString()} character limit by ${excess.toLocaleString()}.`:'';
+  questionBox.setCustomValidity(warning.textContent);
+  questionBox.setAttribute('aria-invalid',String(excess>0));
+  element('send').disabled=busy||Boolean(active)||!question||excess>0;
 }
 
 function applyFilter() {
@@ -2355,6 +2366,7 @@ function controls(state='') {
   }
   element('pause-turn').hidden=retry;
   element('resume-turn').hidden=!retry;
+  element('resume-turn').querySelector('span').textContent=state==='failed'?'Retry':'Resume';
   element('send').querySelector('span').textContent=turns.length?'Reply':'Ask';
   element('export-chat').hidden=element('export-answer').hidden=!turns.length||waiting;
   resizeComposer();
@@ -2720,6 +2732,14 @@ function citation(item,index,readonly=false) {
   return details;
 }
 
+const researchFailures={
+  model_capacity:'The model was at capacity.',
+  model_rate_limit:'The model service rate-limited this request.',
+  model_read_timeout:'The model took too long to send more data.',
+  model_timeout:'The model request timed out.',
+  turn_timeout:'Research reached its time limit.',
+  model_connection:'The model connection failed.'
+};
 const answerFailures={
   image_analysis_failed:'The original image could not be analyzed. No OCR-only answer was substituted.',
   image_question_too_large:'Select smaller libraries with at most 10 images and 32 MiB of images in total.',
@@ -2853,6 +2873,7 @@ function drawViews(article,turn) {
 }
 
 function answerLabel(turn) {
+  if(turn.run?.incomplete)return `Incomplete design · ${sourceCount(turn)}`;
   if(turn.retrieval==='library_report')return 'Library research';
   if(turn.retrieval==='vision')return 'Visual interpretation · Original images · Not verified deployment state';
   if(turn.retrieval==='quick')return 'Quick answer · No sources consulted';
@@ -2879,7 +2900,14 @@ function runText(turn) {
   if(run.seconds!=null)lines.push(`Public research elapsed: ${run.seconds} s`);
   lines.push(`Calls: ${run.lead??0} lead, ${run.reviewer??0} reviewer, ${run.tools??0} tools | Total tokens: ${run.tokens??'unknown'}`);
   if(run.skills?.length)lines.push(`Skills used: ${run.skills.join(', ')}`);
-  if(run.timings.length)lines.push('','## Stage timing',...run.timings.map(row=>`${row.stage} / ${row.ms} ms`));
+  if(run.discovery) {
+    const info=run.discovery;
+    lines.push('','## Public documentation',`Unique queries shown: ${info.queries.length}/${info.query_count}`,
+      ...info.queries,`Guides shown: ${info.guides.length}/${info.candidate_count}; returned passages: ${info.read_count} guides`);
+    for(const guide of info.guides)lines.push(`${guide.source} | ${guide.passages} passages | ${guide.cited?'cited':'not cited'} | ${guide.url}`);
+  }
+  if(run.timings.length)lines.push('','## Stage timing',...run.timings.map(row=>
+    `${row.phase||row.stage} / ${row.ms} ms${row.failure?' / '+row.failure:''}`));
   if(run.timeline.length)lines.push('','## Timeline',...run.timeline.map(row=>`${row.seconds}s  ${row.step}`));
   return lines.join('\n');
 }
@@ -3133,6 +3161,7 @@ function renderTurn(turn,target='turns') {
   for(const [label,value] of [['Selected',listed(turn.selected)],['Searched',listed(turn.searched)],['Failed',failures||'None'],['Cited',listed(turn.cited)],
     ['Trace ID',turn.trace_id],
     ['Research',turn.stages?.research],['Synthesis',turn.stages?.report],['Repair',turn.stages?.repair],
+    ['Documentation',turn.stages?.research_guides!=null?`${turn.stages.research_queries} queries, ${turn.stages.research_guides} guides read`:''],
     ['Failure stage',turn.stages?.failed],['Reason',turn.stages?.cause],['Delivery',turn.stages?.delivery],
     ['Retrieval',graphNames[turn.retrieval]],['Search method',searchMethods(turn)],['Search time',turn.elapsed_ms!=null?`${turn.elapsed_ms} ms`:''],
     ['No match',turn.unmatched?.length?listed(turn.unmatched):'']]) {
@@ -3254,7 +3283,12 @@ async function readTurn(sequence,failures=0,cause='') {
       chatStatus('');
     } else {
       const reason=turn.failed[0]?.reason;
-      chatStatus(Object.hasOwn(answerFailures,reason)?answerFailures[reason]:'Could not verify all selected evidence.',true);
+      const cause=turn.stages?.cause;
+      if(reason==='public_research_failed'&&Object.hasOwn(researchFailures,cause)) {
+        chatStatus(`${researchFailures[cause]} No answer was released. Retrying starts a new investigation.`,true);
+      } else {
+        chatStatus(Object.hasOwn(answerFailures,reason)?answerFailures[reason]:'Could not verify all selected evidence.',true);
+      }
     }
     controls(turn.status);
     if(!active)questionBox.focus({preventScroll:true});
@@ -3409,7 +3443,7 @@ function renderReviews() {
     });
     list.append(row);
   }
-  if(!list.childElementCount)list.textContent='No saved chats yet.';
+  if(!list.childElementCount)list.textContent=person?'No saved chats for this user.':'No saved chats yet.';
 }
 
 async function loadReviews() {
@@ -3425,11 +3459,12 @@ async function loadReviews() {
   renderReviews();
 }
 element('admin-user').onchange=renderReviews;
-element('admin-back').onclick=()=>{
-  element('admin-turns').replaceChildren();
-  element('admin-chat').hidden=true;
-  element('admin-list').hidden=false;
-};
+element('refresh-chats').onclick=()=>run(loadReviews);
+element('admin-back').onclick=()=>run(loadReviews);
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden&&!element('admin-view').hidden&&!element('admin-list').hidden&&reviewed?.chats.length===0)
+    run(loadReviews);
+});
 element('admin-tab').onclick=()=>run(async()=>{
   if(active)return message('Finish or cancel the current question first.');
   await loadReviews();

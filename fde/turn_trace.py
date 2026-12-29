@@ -95,12 +95,15 @@ class TurnTrace:
         if failed:
             attributes['fde.failure_reason'] = reason
         stages = result.get('stages', {})
+        incomplete = stages.get('delivery') == 'partial'
+        if incomplete:
+            attributes['fde.outcome'] = 'incomplete'
         for key in ('research', 'research_tools', 'repair', 'report', 'diagrams', 'cited_passages', 'failed', 'cause', 'delivery'):
             if key in stages:
                 attributes['fde.' + key] = stages[key]
         self.processor.on_end(ReadableSpan(name='invoke_agent ' + NAME, context=self.context, kind=SpanKind.SERVER,
             resource=RESOURCE, instrumentation_scope=SCOPE, attributes=attributes, start_time=self.started,
-            end_time=time_ns(), status=Status(StatusCode.ERROR if failed else StatusCode.OK)))
+            end_time=time_ns(), status=Status(StatusCode.ERROR if failed or incomplete else StatusCode.OK)))
         return f'{self.context.trace_id:032x}'
 
 

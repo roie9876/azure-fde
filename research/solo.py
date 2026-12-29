@@ -7,6 +7,7 @@ import os
 import re
 import sys
 from contextlib import contextmanager
+from contextvars import ContextVar
 from time import monotonic
 from typing import Annotated, Literal
 
@@ -21,7 +22,7 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError, model_valid
 
 from fde import policy
 from fde.model import AzureModel, ModelUnavailable
-from fde.runtime import ROOT, SourceError, public_question
+from fde.runtime import QUESTION_LIMIT, ROOT, SourceError, public_question
 from research import editor_design, fde_public
 
 
@@ -68,7 +69,7 @@ class PriorAnswer(BaseModel, extra="forbid", strict=True, str_strip_whitespace=T
 
 
 class PriorTurn(BaseModel, extra="forbid", strict=True, str_strip_whitespace=True):
-    question: str = Field(min_length=1, max_length=4000)
+    question: str = Field(min_length=1, max_length=QUESTION_LIMIT)
     answers: list[PriorAnswer] = Field(default_factory=list, max_length=8)
     missing_inputs: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(default_factory=list, max_length=2)
 
@@ -96,8 +97,12 @@ def at_capacity(error):
                                                        error.message)))
 
 
+MODEL_TIMING = ContextVar('model_timing', default=None)
+
+
 class ResponseFailure(ModelUnavailable):
     reasons = {
+    "provider_transient": "The model service reported a temporary failure.",
         "response_incomplete": "Azure OpenAI returned an incomplete response.",
         "response_failed": "Azure OpenAI reported a failed response.",
         "content_filter": "Azure OpenAI stopped the response due to content filtering.",
@@ -138,12 +143,14 @@ class RunTrace:
         started = monotonic()
         timing = dict(stage=stage)
         self.timings.append(timing)
+        token = MODEL_TIMING.set(timing)
         try:
             yield timing
         except BaseException:
             timing['interrupted'] = True
             raise
         finally:
+            MODEL_TIMING.reset(token)
             timing['ms'] = round(1000 * (monotonic() - started))
 
     def observe_lookup(self, receipt):
@@ -168,8 +175,19 @@ class RunTrace:
                 raise OutputLimit("The model reached the output limit.")
             if reason == "content_filter":
                 raise ResponseFailure("content_filter")
-            raise ResponseFailure("response_failed" if response.status == "failed" else "response_incomplete")
+            if response.status == 'failed':
+                raise stream_failure(getattr(response, 'error', None))
+            raise ResponseFailure('response_incomplete')
         return generated if generated is not None else lead_limit
+
+
+def stream_failure(error):
+    code = getattr(error, 'code', None)
+    if code in ('server_error', 'internal_server_error', 'service_unavailable', 'timeout', 'request_timeout'):
+        return ResponseFailure('provider_transient')
+    if code in ('content_filter', 'content_policy_violation', 'responsibleaipolicyviolation'):
+        return ResponseFailure('content_filter')
+    return ResponseFailure('response_failed')
 
 
 def response_options(deployment, tools=None, *, choice="required"):

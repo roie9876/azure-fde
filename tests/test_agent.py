@@ -110,10 +110,33 @@ class ResearchAgent(unittest.IsolatedAsyncioTestCase):
                 reply = await local.post('/invocations', json={'public_question':question, 'earlier':earlier})
                 self.assertEqual(reply.status_code, 422)
             run.assert_not_called()
+            from fde.dialogue import Ask
+            from fde.runtime import QUESTION_LIMIT, ROOT
+            from research import focused, solo_flexible
+            from unittest.mock import patch
+
+            brief = 'Azure Backup '.ljust(QUESTION_LIMIT - 4, 'a') + ' end'
+            self.assertIn(f'data-limit="{QUESTION_LIMIT}"', (ROOT / 'fde' / 'enterprise.html').read_text())
+            self.assertEqual(Ask(question=brief).question, brief)
+            self.assertEqual(enterprise.public_request({'public_question': brief})['question'], brief)
+            prior = enterprise.public_request({'public_question': question, 'earlier': [dict(question=brief, answer='OK.')]})
+            with patch.object(solo_flexible.solo, 'check_access'):
+                history = solo_flexible.conversation(brief, focused.recall(question, prior['context']))
+            self.assertEqual(history[-1]['content'], brief)
+            self.assertIn(brief, history[0]['content'])
+            with self.assertRaises(ValueError):
+                enterprise.public_request({'public_question': brief + 'x'})
+            with self.assertRaises(ValueError):
+                Ask(question=brief + 'x')
             follow_up = enterprise.public_request({'public_question':'are you sure ?', 'earlier':[
                 dict(question='what is the max UDR in azure subnet', answer='400 routes.')]})
             self.assertEqual(follow_up['context'][0]['question'], 'what is the max UDR in azure subnet')
             self.assertEqual(follow_up['context'][0]['answers'][0]['answer'], '400 routes.')
+            activity = [dict(tool='search_docs', arguments='private', research=dict(
+                queries=['Azure Backup', 'Azure Backup', 'https://private.invalid/'],
+                candidates={'MS1': passage['url'], 'MS2': 'https://private.invalid/'})),
+                dict(tool='read_doc', research=dict(links={'MS1': passage['url']}, delivered=['MS1:P1', 'MS1:P1']))]
+            run.return_value['activity'].extend(activity)
 
             async def forward(request):
                 self.assertEqual(request.url.host, 'ai-fdek-abcdefgh12345.services.ai.azure.com')
@@ -143,6 +166,10 @@ class ResearchAgent(unittest.IsolatedAsyncioTestCase):
                 details = research_details(result)
                 self.assertEqual(details['views'], diagrams['views'])
                 self.assertEqual(details['run']['tools'], 31)
+                discovery = details['run']['discovery']
+                self.assertEqual(discovery['queries'], ['Azure Backup'])
+                self.assertEqual(discovery['guides'], [dict(source='MS1', url=passage['url'], passages=1, cited=True)])
+                self.assertEqual(discovery['candidate_count'], discovery['read_count'])
                 self.assertEqual(details['diagram_icons']['aks'], 'compute/Kubernetes_Services')
                 with self.assertRaises(ValueError):
                     research_details(dict(result, views=[dict(graph, title='<svg>')]))
@@ -171,6 +198,26 @@ class ResearchAgent(unittest.IsolatedAsyncioTestCase):
                 run.return_value = dict(type='result', out_of_scope=True, text='private', citations={})
                 self.assertEqual(await hosted_research(client, identity, 'ai-fdek-abcdefgh12345', question),
                                  {'out_of_scope': True})
+                from fde.runtime import ResearchFailure
+                for code in ('model_capacity', 'model_http_503', 'model_rate_limit', 'private detail'):
+                    run.return_value = dict(type='error', code=code, message='private', depth='design',
+                                            usage=dict(tools=4), activity=activity)
+                    with self.assertRaises(ResearchFailure) as failure:
+                        await hosted_research(client, identity, 'ai-fdek-abcdefgh12345', question)
+                    self.assertEqual(failure.exception.code, 'other' if code == 'private detail' else code)
+                    self.assertEqual(failure.exception.counts, dict(queries=1, guides=1, tools=4))
                 run.side_effect = RuntimeError('private provider detail')
                 with self.assertRaises(ValueError):
                     await hosted_research(client, identity, 'ai-fdek-abcdefgh12345', question)
+
+            failure = dict(error='public_research_failed', code='model_capacity', tools=4, queries=1, guides=1)
+            for malformed in (dict(failure, guides=True), dict(failure, queries=-1), dict(failure, tools='private'),
+                              dict(failure, report='private', passages=[]), dict(error='public_research_failed')):
+                packet = 'data: ' + json.dumps(malformed) + '\n\n'
+                transport = httpx.MockTransport(lambda request: httpx.Response(
+                    200, text=packet, headers={'content-type': 'text/event-stream'}))
+                async with httpx.AsyncClient(transport=transport) as client:
+                    with self.assertRaises(ValueError) as invalid:
+                        await hosted_research(client, identity, 'ai-fdek-abcdefgh12345', question)
+                    self.assertNotIsInstance(invalid.exception, ResearchFailure)
+                    self.assertNotIn('private', str(invalid.exception))

@@ -143,7 +143,7 @@ class Research:
                 if execution.expired():
                     code, message = 'turn_timeout', 'Research job deadline reached.'
                 terminal = dict(type='error', code=code, message=message, activity=trace.activity,
-                                timings=trace.timings, usage=trace.usage)
+                                timings=trace.timings, usage=trace.usage, depth=trace.depth)
             finally:
                 pending.put_nowait(None)
         return dict(terminal, mode='focused', web_search=False, lead_outputs=trace.lead_outputs,

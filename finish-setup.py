@@ -268,7 +268,7 @@ def research_agent(azure, account, content, model, record):
     settings = dict(FDE_AUTH_MODE='foundry-pilot', FDE_MANAGED_IDENTITY='1', FDE_PILOT_LIVE='1', FDE_RUN_LIVE='1', FDE_SCOPES='chat',
                     FDE_PILOT_ATTACHMENTS='0', FDE_ENABLE_KNOWLEDGE='0', FDE_TRACE_PUBLIC_TURNS='0', FDE_TRACE_ENTERPRISE_TURNS=record,
                     FDE_TRACE_METADATA='1', OTEL_SDK_DISABLED='false', OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT='false',
-                    PYTHONNOUSERSITE='1', FDE_ACCOUNT=account, FDE_DEPLOYMENT=model)
+                    PYTHONNOUSERSITE='1', FDE_ACCOUNT=account, FDE_DEPLOYMENT=model, FDE_DESIGN_V21='1')
     metadata = dict(description='Researches public Azure questions with Microsoft Learn sources.', definition=dict(
         kind='hosted', cpu='1', memory='2Gi', protocol_versions=[dict(protocol='invocations', version='2.0.0')],
         code_configuration=dict(runtime='python_3_13', entry_point=['python', 'main.py'], dependency_resolution='remote_build'),

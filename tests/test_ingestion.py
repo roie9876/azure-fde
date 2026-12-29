@@ -1936,6 +1936,15 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result['report'], report['report'])
             self.assertEqual(result['cited'], ['learn'])
             self.assertEqual(result['citations'][0]['location'], 'MS1:P1')
+        research.return_value = dict(report, run=dict(depth='design', incomplete=True, timeline=[], timings=[
+            dict(stage='lead', phase='synthesis', ms=47, failure='model_connection')]))
+        ticket = await chat.submit(self.member, dialogue.Ask(question=question))
+        await chat.turns[ticket['id']].task
+        result = await chat.read(self.member, ticket['id'])
+        self.assertEqual(result['report'], report['report'])
+        self.assertEqual(result['stages']['delivery'], 'partial')
+        self.assertEqual(result['stages']['research'], 'incomplete')
+        self.assertTrue(result['run']['incomplete'])
         research.return_value = dict(report='A stable definition.', passages=[], depth='quick')
         ticket = await chat.submit(self.member, dialogue.Ask(question='What is Azure Backup?'))
         await chat.turns[ticket['id']].task
@@ -2126,6 +2135,13 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(failed['stages']['cause'], 'research_invocation_failed')
         self.assertFalse(failed['claims'] or failed['citations'])
         self.assertNotIn('private failure', str(failed))
+        hosted.side_effect = dialogue.ResearchFailure('model_capacity', tools=4, queries=2, guides=1)
+        model.generate.side_effect = [(plan, 1)]
+        failed = await submit(selected, brief)
+        self.assertEqual(failed['stages']['cause'], 'model_capacity')
+        self.assertEqual(failed['stages']['research_guides'], 1)
+        self.assertEqual(failed['searched'].count('learn'), 1)
+        self.assertFalse(failed['claims'] or failed['citations'])
 
         async def revoke(question, *, progress):
             library.resolve.side_effect = HTTPException(404)

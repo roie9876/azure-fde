@@ -23,7 +23,7 @@ from .graph_checks import Digest
 from .identity import EnterpriseEntra, check_access, current_user, permissions, require_action
 from .library import Library
 from .onboarding import Authorization, ConnectorPolicy, SourceCatalog, SourceCommand, SourceEdit
-from .runtime import ROOT, public_question
+from .runtime import QUESTION_LIMIT, ROOT, public_question
 
 
 FilePosition = Annotated[int, Path(ge=0, lt=MAX_REPO_FILES)]
@@ -58,7 +58,7 @@ def sample_pdf(*, verification=False):
 
 
 class Question(Input):
-    question: str = Field(min_length=1, max_length=4000)
+    question: str = Field(min_length=1, max_length=QUESTION_LIMIT)
 
 
 class LocationCheck(Input):

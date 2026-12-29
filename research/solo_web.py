@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from fde import learn
 from fde.model import ModelUnavailable
-from fde.runtime import public_question
+from fde.runtime import QUESTION_LIMIT, public_question
 from fde.version import BUILD
 from fde.skills import MAX_SKILLS
 from fde.vendors import PREFIXES
@@ -133,6 +133,7 @@ class PublicSiteQuestion(FocusedQuestion):
 
 class EnterpriseQuestion(PublicSiteQuestion):
     """The organization's administrator can also add skills and turn bundled ones off."""
+    question: str = Field(min_length=1, max_length=QUESTION_LIMIT)
     skill_edits: dict[str, local_skills.Content | None] = Field(default_factory=dict, max_length=MAX_SKILLS)
     vendors: list[Literal[tuple(PREFIXES)]] = Field(default_factory=lambda: list(PREFIXES), min_length=1, max_length=len(PREFIXES))
 

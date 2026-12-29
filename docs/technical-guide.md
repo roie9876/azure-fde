@@ -118,6 +118,14 @@ A short model call picks one method per question. **Source activity > Search met
 
 Agentic is also the fallback. [Graphs](../fde/graphs.py) use the Azure AI Search `2026-11-01-preview` API, are built per published version and never block ordinary search. Topic graphs need at least eight passages. Entity graphs use extra model tokens and are on only with public storage, because the search service must read the storage account. A library with both graphs uses four of the 15 indexes in the Basic tier.
 
+## Design research and recovery
+
+The setup script enables `FDE_DESIGN_V21=1` on the hosted research agent. For eligible text-only designs the model directs one investigation. It can search opened guides locally and recall passages from earlier steps. The agent checks references against delivered evidence, not whether every conclusion follows from it. This path has no independent reviewer.
+
+The agent can retry a stalled scope check once and up to two separate stalled design steps once each. Evidence gathering uses a 120-second idle timeout and final writing uses 300 seconds. Both are bounded by the overall deadline. Large investigations can use more time and tokens; monitor usage before expanding access.
+
+On failure, the website can receive a restricted error code and counts of queries, guides and tools instead of a draft answer. A manual retry starts over. These diagnostics do not change the deployment's conversation recording policy.
+
 ## Skills and other vendors
 
 A skill is a short text guide that tells the research agent what to check. It can't run code or add tools. The first step of a question picks the vendors involved and up to three skills.

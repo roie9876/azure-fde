@@ -370,7 +370,7 @@ def directory_products(content):
     for anchor in root.xpath("//main//a[@href]")[:2500]:
         label = " ".join(anchor.text_content().split())
         target = anchor.get("href")
-        if not re.fullmatch(r"Azure [A-Za-z][A-Za-z0-9 -]{1,69}", label):
+        if not re.fullmatch(r"(?:Azure|Microsoft) [A-Za-z][A-Za-z0-9 -]{1,69}", label):
             continue
         if not re.fullmatch(r"(?:(?:https://learn\.microsoft\.com)?/(?:en-us/)?azure/)?(?:[a-z0-9-]+/){1,3}", target):
             continue

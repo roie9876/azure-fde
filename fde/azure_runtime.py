@@ -31,7 +31,7 @@ from .history import History, TableRows
 from .identity import EnterpriseEntra
 from .ingestion import ANALYZER_VERSION, LibraryAnalyzer
 from .onboarding import GROUPS
-from .runtime import ANSWER_MODELS, FOUNDRY_SCOPE, SMALL_MODEL
+from .runtime import ANSWER_MODELS, FOUNDRY_SCOPE, SMALL_MODEL, ResearchFailure
 
 
 def app_service_peer():
@@ -180,6 +180,9 @@ async def hosted_research(client, credential, account, public_question, *, progr
                 continue
             if result == {'out_of_scope': True} and result['out_of_scope'] is True:
                 return result
+            if (isinstance(result, dict) and result.get('error') == 'public_research_failed'
+                    and result.keys() == {'error', 'code', 'tools', 'queries', 'guides'}):
+                raise ResearchFailure(result['code'], tools=result['tools'], queries=result['queries'], guides=result['guides'])
             if (not isinstance(result, dict) or not {'report', 'passages'} <= result.keys()
                     or result.keys() - {'report', 'passages', 'depth', 'views', 'topology_error', 'run'}):
                 raise ValueError('No public research result.')

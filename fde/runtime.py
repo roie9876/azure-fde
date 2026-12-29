@@ -6,6 +6,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+QUESTION_LIMIT = 20_000
 FOUNDRY_SCOPE = "https://ai.azure.com/.default"
 SCOPE_MESSAGE = ('I can only help with questions about Azure or Microsoft. '
                  'Which Azure service or Microsoft product is your question about?')
@@ -20,7 +21,8 @@ RESEARCH_PHASES = {
     'audit': 'Reviewing the design', 'synthesis': 'Preparing the design report',
     'diagram': 'Checking the architecture diagram', 'start_design': 'Expanding the design review',
     'tools': 'Consulting sources', 'validation': 'Checking the answer', 'search_docs': 'Finding official documentation',
-    'read_doc': 'Reading official documentation', 'writing': 'Writing the response', 'throttled': 'Waiting for model capacity',
+    'read_doc': 'Reading official documentation', 'find_passages': 'Checking opened documentation',
+    'prepare_answer': 'Recalling selected evidence', 'writing': 'Writing the response', 'throttled': 'Waiting for model capacity',
     'list_skills': 'Selecting guidance', 'consult_learn': 'Consulting Microsoft Learn',
     'read_official': 'Reading sources', 'search_official': 'Finding sources', 'find_meters': 'Finding price meters',
     'retail_price': 'Checking prices', 'vendor_prices': 'Checking prices', 'review_design': 'Validating the answer', 'reviewer': 'Reviewing the evidence',
@@ -33,6 +35,22 @@ def now() -> str:
 
 class SourceError(Exception):
     pass
+
+
+class ResearchFailure(ValueError):
+    codes = ('unverified_link', 'no_final_answer', 'output_limit', 'unexpected_tool', 'incomplete',
+             'model_read_timeout', 'model_timeout', 'model_rate_limit', 'model_capacity', 'turn_timeout',
+             'model_connection', 'model_access', 'model_response_error', 'provider_transient',
+             'response_failed', 'response_incomplete', 'content_filter', 'output_rejected', 'run_failed')
+
+    def __init__(self, code, *, tools, queries, guides):
+        super().__init__('No verified public answer.')
+        if not isinstance(code, str) or not (code in self.codes or re.fullmatch('model_http_[45][0-9]{2}', code)):
+            code = 'other'
+        self.code = code
+        self.counts = dict(tools=tools, queries=queries, guides=guides)
+        if any(type(count) is not int or not 0 <= count <= 100_000 for count in self.counts.values()):
+            raise ValueError('Invalid research counts.')
 
 
 CREDENTIAL = re.compile(
