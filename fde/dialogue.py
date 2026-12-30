@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, StrictInt, UUID4, model_validator
 
 from . import history as saved_chats
 from . import learn as documentation
-from .articles import read_article, split_articles
+from .articles import prepare_question, read_article, split_articles
 from .gateway import Input
 from .graph_checks import Digest, cited_path
 from .identity import require_action
@@ -48,6 +48,7 @@ GUIDES = {
     'Foundry IQ topic graphs': documentation.BASE+'azure/search/agentic-knowledge-source-how-to-topic-graph',
 }
 TAGS = re.compile(r'(?<!\S)@([\w-]+)')
+SOURCE_TAG = re.compile(r'learn|[\w-]+-[a-f0-9]{6}', re.I)
 LIFETIME = 1800
 TRACE_NOTICE = 'enterprise-turn-v1'
 
@@ -664,9 +665,10 @@ class Dialogue:
                 and (not sources or 'learn' in sources)):
             sources = sources or {'learn': 0}
             try:
-                prompt, articles = split_articles(request.question)
+                text = TAGS.sub(lambda match: match[0] if SOURCE_TAG.fullmatch(match[1]) else '[mention]', request.question)
+                question, prompt, articles = prepare_question(text)
             except SourceError:
-                raise HTTPException(422, 'Use up to three public HTTPS article links without credentials or query strings.') from None
+                raise HTTPException(422, 'Include a question with the links.') from None
             brief = None
             if sources == {'learn': 0}:
                 if prior and any(key != 'learn' for key in prior.sources):
@@ -676,7 +678,7 @@ class Dialogue:
                     if not re.search(r'\w', brief):
                         raise HTTPException(422, 'Include a question with the links.')
                     brief += '\nResearch this question independently using official vendor documentation and cite relevant passages.'
-            request = request.model_copy(update=dict(deep_research=True, public_research_question=brief))
+            request = request.model_copy(update=dict(question=question, deep_research=True, public_research_question=brief))
         if graph and request.calculation:
             raise HTTPException(422, 'Choose either graph retrieval or a table calculation.')
         if not prior or sources != prior.sources or graph != prior.graph:

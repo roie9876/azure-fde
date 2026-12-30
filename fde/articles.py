@@ -8,11 +8,33 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from .runtime import SourceError, public_question
+from .runtime import CREDENTIAL, SourceError, public_question
 
 
 LINK = re.compile(r'https?://[^\s<>"`]+', re.I)
 HOST = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}')
+EMAIL = re.compile(r'[^\s<>@]+@[^\s<>@]+')
+IDENTIFIER = re.compile(r'\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b', re.I)
+
+
+def prepare_question(question):
+    question = CREDENTIAL.sub('REDACTED', question)
+    prompt, links = split_articles(question)
+    original = prompt
+    try:
+        public_question(prompt)
+    except SourceError:
+        prompt = EMAIL.sub('[email]', prompt)
+        prompt = IDENTIFIER.sub('[id]', prompt)
+        prompt = re.sub(r'(?im)\b(?:password|api[_-]?key|token|secret)\s*[:=]\s*\S+|\bbearer\s+\S+',
+                        '[redacted]', prompt)
+    if '[email]' in prompt or re.search(r'(?im)^\s*(?:from|sent|to|cc|subject):', prompt):
+        links = ()
+    if not links:
+        return prompt, prompt, links
+    if original != prompt or any(match[0].rstrip('.,;:!)]}') not in links for match in LINK.finditer(question)):
+        question = '\n'.join((prompt, *links))
+    return question.strip(), prompt, links
 
 
 def split_articles(question):
@@ -20,10 +42,13 @@ def split_articles(question):
 
     def replace(match):
         raw = match[0].rstrip('.,;:!)]}')
+        replacement = ' ' + match[0][len(raw):]
+        if len(links) >= 3:
+            return replacement
         try:
             url = urlsplit(raw)
         except ValueError:
-            raise SourceError() from None
+            return replacement
         host = url.netloc.lower()
         if (url.scheme != 'https' or not HOST.fullmatch(host) or len(host) > 253 or len(raw) > 1024
                 or host.endswith(('.internal', '.localhost', '.local', '.localdomain', '.lan', '.home.arpa', '.invalid', '.test'))
@@ -31,17 +56,18 @@ def split_articles(question):
                 or not re.fullmatch(r'[A-Za-z0-9._~-]*', url.fragment)
                 or (url.query and not (host == 'learn.microsoft.com' and re.fullmatch(
                     r'(?:view|tabs)=[\w.-]+(?:&(?:view|tabs)=[\w.-]+)*', url.query)))):
-            raise SourceError()
-        public_question(raw.split('://', 1)[1])
+            return replacement
+        try:
+            public_question(raw.split('://', 1)[1])
+        except SourceError:
+            return replacement
         target = url._replace(netloc=host, fragment='').geturl()
         if target not in links:
             links.append(target)
-        if len(links) > 3:
-            raise SourceError()
-        return ' ' + match[0][len(raw):]
+        return replacement
 
     text = LINK.sub(replace, question).strip()
-    if links and not re.search(r'\w', text):
+    if LINK.search(question) and not re.search(r'\w', text):
         raise SourceError()
     return text, tuple(links)
 

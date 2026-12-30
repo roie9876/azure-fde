@@ -1952,10 +1952,37 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['retrieval'], 'quick')
         self.assertFalse(result['searched'] or result['cited'] or result['citations'])
         with self.assertRaises(HTTPException):
-            await chat.submit(self.member, dialogue.Ask(question='See https://private.invalid/'))
+            await chat.submit(self.member, dialogue.Ask(question='https://private.invalid/'))
         library.search_knowledge.assert_not_called()
         library.choices.assert_not_called()
         model.generate.assert_not_awaited()
+
+    async def test_pasted_email_is_cleaned_before_research_and_follow_up(self):
+        from fastapi import HTTPException
+        from fde import dialogue
+
+        research = AsyncMock(return_value=dict(report='Azure Backup.', passages=[], depth='quick'))
+        chat = dialogue.Dialogue(Mock(graphs=None), model=AsyncMock(), collections=Mock(connectors=None), research=research)
+        self.addAsyncCleanup(chat.close)
+        identifier = str(uuid4())
+        body = (f'From: Example <user+azure@example.org>\nTo: @Team\nSubject: Azure Backup\nHi @Example, how do I restore {identifier}? '
+                'token=hidden https://example.org/?sig=private https://example.org/unsubscribe')
+        with patch.object(dialogue, 'read_article', AsyncMock()) as reader:
+            ticket = await chat.submit(self.member, dialogue.Ask(question=body, sources={'learn': 0}, deep_research=True))
+            turn = chat.turns[ticket['id']]
+            await turn.task
+            self.assertEqual(turn.status, 'answered')
+            self.assertIn('how do I restore', turn.question)
+            self.assertEqual(research.await_args.args, (turn.question,))
+            reply = await chat.submit(self.member, dialogue.Ask(question='What about retention?', reply_to=turn.id))
+            await chat.turns[reply['id']].task
+            self.assertEqual(research.await_args.kwargs['earlier'][0]['question'], turn.question)
+            for value in ('@Team', '@Example', 'user+azure', 'example.org', identifier, 'hidden', 'private'):
+                self.assertNotIn(value, str(research.await_args_list))
+            reader.assert_not_awaited()
+        with self.assertRaises(HTTPException) as denied:
+            await chat.submit(self.member, dialogue.Ask(question='@library-123abc How do I restore a backup?'))
+        self.assertEqual(denied.exception.status_code, 422)
 
     async def test_long_hosted_design_preserves_all_verified_passages(self):
         from fde import dialogue
@@ -1994,7 +2021,6 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(answer['failed'])
 
     async def test_public_article_question_requires_the_link_and_learn(self):
-        from fastapi import HTTPException
         from fde import dialogue
 
         url = 'https://example.org/networking/peering/'
@@ -2034,9 +2060,8 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
             research.assert_awaited_once()
             library.search_knowledge.assert_not_called()
         for bad in ('http://example.org/', 'https://127.0.0.1/', 'https://user:password@example.org/',
-                    'https://example.org:8080/', 'https://example.org/?sig=private', 'https://example.org/ token=hidden'):
-            with self.subTest(bad=bad), self.assertRaises(HTTPException):
-                await chat.submit(self.member, dialogue.Ask(question='Azure: '+bad))
+                'https://example.org:8080/', 'https://example.org/?sig=private'):
+            self.assertEqual(dialogue.prepare_question('Azure: '+bad), ('Azure:', 'Azure:', ()), bad)
 
     def test_article_destinations_and_limits(self):
         import socket
@@ -2047,8 +2072,12 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
                 public_socket((socket.AF_INET, socket.SOCK_STREAM, 6, '', (address, 443)))
         url = 'https://example.org/guide'
         self.assertEqual(split_articles(f'Azure: ({url}#intro) {url}.')[1], (url,))
+        urls = tuple(url+str(index) for index in range(4))
+        text, articles = split_articles('Azure: https://127.0.0.1/ https://example.org/?sig=private '
+                                        'https://[bad/ https://user:pass@example.org/ '+' '.join(urls))
+        self.assertEqual((text, articles), ('Azure:', urls[:3]))
         with self.assertRaises(SourceError):
-            split_articles('Azure: '+' '.join(url+str(index) for index in range(4)))
+            split_articles('https://127.0.0.1/')
 
     async def test_deep_research_isolates_public_brief_and_requires_full_coverage(self):
         from fastapi import HTTPException

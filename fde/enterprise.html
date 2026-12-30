@@ -1233,6 +1233,10 @@ async function authenticated(path,options={},forceRefresh=false) {
   if(transfer&&response.status>=500)throw new FolderProblem('File processing is unavailable. Check the saved status before retrying.');
   if(response.status===422||response.status===413) {
     const {detail}=await response.json();
+    if(path===turnPath&&options.method==='POST'&&response.status===422&&typeof detail==='string') {
+      throw new FolderProblem(detail==='Invalid enterprise request.'?
+        'The question format was not accepted. Check the length and selected sources.':detail);
+    }
     if(typeof detail==='string'&&path.startsWith('/api/skills/'))throw new FolderProblem(detail);
     if(Array.isArray(detail))throw new FolderProblem(detail.map(({index,reason})=>
       `${manifest[index]?.path||selected?.files?.[index]?.path||'File '+(index+1)}: ${reason.replaceAll('_',' ')}`).join('; '));
@@ -3332,8 +3336,8 @@ element('composer').onsubmit=async event=>{
   } catch (error) {
     if(sequence!==epoch)return;
     if(error===409)chatStatus('The workspace changed. Refresh before submitting a new question.',true);
-    else if(error===422)chatStatus(deep&&/https?:\/\//i.test(question)?'Include a question and up to three public HTTPS article links. Remove query strings, identifiers and credentials.':
-      deep&&!privateDraft?'Use a public Azure question without identifiers or credentials.':'Check the question, selected sources, tags and calculation.',true);
+    else if(error instanceof FolderProblem)chatStatus(error.message,true);
+    else if(error===422)chatStatus('Check the question, selected sources, tags and calculation.',true);
     else if(temporary(error))chatStatus(error===429?'The workspace is busy. Wait a moment and send the question again.':
       'The question could not be sent. Check your connection and send it again.',true);
     else await questionLost(error);
