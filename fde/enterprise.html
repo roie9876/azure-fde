@@ -365,6 +365,11 @@ summary {cursor:pointer;color:var(--cp-link);font-size:14px;min-height:32px;line
 #source-pins button {background:var(--cp-selection);color:var(--cp-action);border:0;gap:6px;padding:5px 9px;min-height:30px;font-size:13px;flex-wrap:nowrap}
 #source-pins button span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
 #source-pins svg {width:15px;height:15px}
+#question-images {display:flex;gap:8px;overflow-x:auto}
+#question-images:not(:empty) {padding:4px 4px 10px}
+#question-images button {position:relative;flex:none;padding:0;overflow:hidden;background:var(--cp-surface)}
+#question-images canvas {width:80px;height:60px;display:block}
+#question-images svg {position:absolute;top:2px;right:2px;background:var(--cp-surface);color:var(--cp-text);border-radius:50%;padding:2px;width:20px;height:20px}
 .tools {display:flex;align-items:center;gap:4px;margin-top:8px}
 .tools .quiet {font-weight:500;gap:7px;padding:6px 10px;min-height:38px;flex-wrap:nowrap;color:var(--cp-action)}
 #send {border-radius:50%;margin-left:auto;width:40px;min-height:40px;height:40px}
@@ -649,6 +654,7 @@ progress {width:100%;height:12px;accent-color:var(--cp-link)}
           <div id="dock">
             <form id="composer" autocomplete="off" data-drop>
               <div id="source-pins" aria-label="Selected sources"></div>
+              <div id="question-images" role="group" aria-label="Attached images" aria-live="polite"></div>
               <textarea id="question" placeholder="Ask Azure FDE..." data-limit="20000" aria-label="Question" aria-errormessage="question-error" dir="auto" required></textarea>
               <small id="question-error" role="alert" hidden></small>
               <details id="totals" hidden>
@@ -1095,6 +1101,7 @@ const azure=document.documentElement.dataset.mode==='azure';
 const picker=element('source-dialog');
 const viewport=window.matchMedia('(max-width:820px)');
 const questionBox=element('question');
+const questionImages=[];
 const processing=['Analyzing','Indexing','Verifying'];
 const picked=new Map();
 let manifest=[], syncReview=null;
@@ -2227,6 +2234,74 @@ function chatStatus(text,failed=false) {
   element('chat-status').textContent=text;
 }
 
+function renderQuestionImages() {
+  const tray=element('question-images');
+  tray.replaceChildren();
+  questionImages.forEach((image,index)=>{
+    const remove=document.createElement('button');
+    remove.type='button';
+    remove.title=`Remove image ${index+1}`;
+    remove.setAttribute('aria-label',remove.title);
+    remove.append(image.preview,glyph('x'));
+    remove.onclick=()=>{
+      questionImages.splice(index,1);
+      renderQuestionImages();
+      questionBox.focus();
+    };
+    tray.append(remove);
+  });
+  resizeComposer();
+}
+
+function clearQuestionImages() {
+  questionImages.length=0;
+  element('question-images').replaceChildren();
+}
+
+questionBox.addEventListener('paste',event=>{
+  const clipboard=event.clipboardData;
+  if(!clipboard||active||busy)return;
+  const files=clipboard.files.length?Array.from(clipboard.files):
+    Array.from(clipboard.items||[]).filter(item=>item.kind==='file').map(item=>item.getAsFile());
+  const images=files.filter(file=>file?.type.startsWith('image/'));
+  if(!images.length)return;
+  event.preventDefault();
+  if(!options?.deep_research||options.extractive)return chatStatus('Image analysis is unavailable in this workspace.',true);
+  if(images.some(file=>!['image/png','image/jpeg'].includes(file.type)))return chatStatus('Paste a PNG or JPEG image.',true);
+  const total=questionImages.reduce((sum,image)=>sum+image.size,0)+images.reduce((sum,file)=>sum+file.size,0);
+  if(questionImages.length+images.length>4||total>8*1024*1024)return chatStatus('Attach up to 4 images, 8 MiB total.',true);
+  chatStatus('');
+  for(const file of images) {
+    const preview=document.createElement('canvas');
+    preview.width=160;
+    preview.height=120;
+    const image={preview,size:file.size};
+    questionImages.push(image);
+    const reader=new FileReader();
+    const failed=()=>{
+      const index=questionImages.indexOf(image);
+      if(index<0)return;
+      questionImages.splice(index,1);
+      renderQuestionImages();
+      chatStatus('Could not read the pasted image.',true);
+    };
+    reader.onerror=failed;
+    reader.onload=()=>{
+      if(!questionImages.includes(image))return;
+      image.data=reader.result;
+      resizeComposer();
+    };
+    createImageBitmap(file).then(bitmap=>{
+      const scale=Math.min(preview.width/bitmap.width,preview.height/bitmap.height);
+      const width=bitmap.width*scale,height=bitmap.height*scale;
+      preview.getContext('2d').drawImage(bitmap,(preview.width-width)/2,(preview.height-height)/2,width,height);
+      bitmap.close();
+      if(questionImages.includes(image))reader.readAsDataURL(file);
+    }).catch(failed);
+  }
+  renderQuestionImages();
+});
+
 function resizeComposer() {
   questionBox.style.height='auto';
   questionBox.style.height=questionBox.scrollHeight+'px';
@@ -2238,7 +2313,8 @@ function resizeComposer() {
   warning.textContent=excess>0?`Question exceeds the ${limit.toLocaleString()} character limit by ${excess.toLocaleString()}.`:'';
   questionBox.setCustomValidity(warning.textContent);
   questionBox.setAttribute('aria-invalid',String(excess>0));
-  element('send').disabled=busy||Boolean(active)||!question||excess>0;
+  questionBox.required=!questionImages.length;
+  element('send').disabled=busy||Boolean(active)||(!question&&!questionImages.length)||excess>0||questionImages.some(image=>!image.data);
 }
 
 function applyFilter() {
@@ -2386,7 +2462,10 @@ function resetChat(all=false,keepDraft=false) {
   savedChat=null;
   element('turns').replaceChildren();
   element('source-preview').replaceChildren();
-  if(!keepDraft)questionBox.value='';
+  if(!keepDraft) {
+    questionBox.value='';
+    clearQuestionImages();
+  }
   element('totals').open=false;
   element('table').value='';
   element('total-options').hidden=true;
@@ -2424,7 +2503,10 @@ function selectionChanged(keepCollection=false,choice=null) {
   const keys=Object.keys(selected);
   const privateSources=keys.some(key=>key!=='learn');
   const automatic=options.deep_research&&'learn' in selected;
-  if(options.deep_research&&privateDraft&&!privateSources)questionBox.value='';
+  if(options.deep_research&&privateDraft&&!privateSources) {
+    questionBox.value='';
+    clearQuestionImages();
+  }
   privateDraft=privateSources;
   deepButton.hidden=!options.deep_research||automatic||!keys.length;
   if(automatic||!keys.length)deepButton.setAttribute('aria-pressed','false');
@@ -3124,6 +3206,17 @@ function renderTurn(turn,target='turns') {
   const heading=document.createElement('h3');
   heading.append(glyph('agent'),turn.failed.length?'Answer withheld':turn.report||turn.claims.length?'Azure FDE':'No matching evidence');
   article.append(question,heading);
+  if(turn.image_count) {
+    const count=document.createElement('small');
+    count.textContent=`${turn.image_count} image${turn.image_count===1?'':'s'} attached to this question`;
+    article.append(count);
+  }
+  if(turn.unread_articles?.length) {
+    const notice=document.createElement('p');
+    notice.className='notice';
+    notice.textContent=`Could not read linked ${turn.unread_articles.length===1?'article':'articles'} ${turn.unread_articles.join(', ')}. Excluded from the evidence.`;
+    article.append(notice);
+  }
   if(turn.saved===false&&turn.status==='answered') {
     const notice=document.createElement('p');
     notice.className='notice';
@@ -3283,6 +3376,7 @@ async function readTurn(sequence,failures=0,cause='') {
       active=null;
       savedChat=turn.saved?turn.chat:null;
       element('question').value='';
+      clearQuestionImages();
       rememberChat();
       chatStatus('');
     } else {
@@ -3305,11 +3399,16 @@ element('composer').onsubmit=async event=>{
   if(active||busy)return;
   const sources=pins();
   const deep=deepMode();
-  const question=questionBox.value.trim();
+  const question=questionBox.value.trim()||(questionImages.length?'Explain the attached image material.':'');
+  if(questionImages.some(image=>!image.data))return;
   if(!question)return;
   if(!Object.keys(sources).length)return openSources('Choose a source for this question.');
   if(!deep&&'learn' in sources&&!element('topic').value)return openSources('Choose a Microsoft Learn topic.');
   const data={question,sources,reply_to:turns.at(-1)};
+  if(questionImages.length) {
+    if(graph||element('totals').open||(!deep&&'learn' in sources))return chatStatus('Use automatic research or library search for pasted images.',true);
+    data.images=questionImages.map(image=>image.data);
+  }
   if(options.trace_notice)data.trace_notice=options.trace_notice;
   if(options.history)data.history_notice=options.history.notice;
   if(savedChat&&data.reply_to)data.chat=savedChat;

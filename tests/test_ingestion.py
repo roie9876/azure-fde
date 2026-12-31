@@ -2054,28 +2054,128 @@ class AzureLibraryContract(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('Untrusted article', research.await_args.args[0])
             reader.side_effect = OSError('private diagnostic')
             failed = await ask()
-            self.assertEqual(failed['failed'][0]['reason'], 'article_unavailable')
+            self.assertEqual(failed['unread_articles'], [1])
             self.assertNotIn('private diagnostic', str(failed))
-            self.assertNotIn('report', failed)
-            research.assert_awaited_once()
+            self.assertEqual(failed['report'], 'Routing [MS1:P1]')
+            self.assertEqual(failed['cited'], ['learn'])
+            self.assertEqual(research.await_count, 2)
             library.search_knowledge.assert_not_called()
         for bad in ('http://example.org/', 'https://127.0.0.1/', 'https://user:password@example.org/',
                 'https://example.org:8080/', 'https://example.org/?sig=private'):
             self.assertEqual(dialogue.prepare_question('Azure: '+bad), ('Azure:', 'Azure:', ()), bad)
 
+    async def test_pasted_images_are_scoped_and_question_only(self):
+        import base64
+        from fastapi import HTTPException
+        from fde import dialogue
+
+        model = AsyncMock()
+        model.vision.return_value = dialogue.AttachmentTopic(cloud_related=True, terms=['Azure Backup', 'private label'])
+        model.compose.return_value = 'Backup [MS1:P1]'
+        research = AsyncMock(return_value=dict(report='Backup [MS1:P1]', passages=[dict(
+            ref='MS1:P1', title='Guide', url=dialogue.GUIDES['Azure Backup'], quote='Official evidence')]))
+        chat = dialogue.Dialogue(Mock(graphs=None), model=model, collections=Mock(connectors=None), research=research)
+        self.addAsyncCleanup(chat.close)
+        image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+        request = dialogue.Ask(question='What is visible?', images=[image])
+        key = (await chat.submit(self.member, request))['id']
+        turn = chat.turns[key]
+        await turn.task
+        result = await chat.read(self.member, key)
+        self.assertEqual(result['report'], 'Backup [MS1:P1]')
+        self.assertEqual(result['image_count'], 1)
+        self.assertEqual(model.compose.await_args.args[2], [('image/png', base64.b64decode(image.split(',')[1]))])
+        self.assertIn('Azure Backup', research.await_args.args[0])
+        self.assertNotIn('private label', research.await_args.args[0])
+        self.assertNotIn(image, str(result) + str(research.await_args))
+        self.assertFalse(turn.images or dialogue.earlier_public(turn))
+        model.vision.return_value = dialogue.AttachmentTopic(cloud_related=False, terms=['Azure Backup'])
+        key = (await chat.submit(self.member, dialogue.Ask(question='Weather today?', images=[image])))['id']
+        await chat.turns[key].task
+        self.assertEqual((await chat.read(self.member, key))['retrieval'], 'out_of_scope')
+        research.assert_awaited_once()
+        model.compose.assert_awaited_once()
+        for invalid in ('data:image/png;base64,!!!!', image.replace('png', 'jpeg'), 'https://example.org/image.png'):
+            with self.assertRaises(HTTPException):
+                await chat.submit(self.member, dialogue.Ask(question='Describe', images=[invalid]))
+        with patch.object(dialogue, 'IMAGE_BYTES', 10), self.assertRaises(HTTPException):
+            await chat.submit(self.member, request)
+
+    async def test_article_failures_do_not_bypass_cloud_scope(self):
+        from fde import dialogue
+
+        research = AsyncMock(return_value={'out_of_scope': True})
+        model = AsyncMock()
+        model.compose.return_value = 'Routing [WEB2] [MS1:P1]'
+        chat = dialogue.Dialogue(Mock(graphs=None), model=model, collections=Mock(connectors=None), research=research)
+        self.addAsyncCleanup(chat.close)
+
+        async def ask(question):
+            key = (await chat.submit(self.member, dialogue.Ask(question=question)))['id']
+            await chat.turns[key].task
+            return await chat.read(self.member, key)
+
+        with patch.object(dialogue, 'read_article', AsyncMock(side_effect=['Forecast', TimeoutError(), 'Routing'])):
+            for suffix in ('', ' https://example.org/forecast'):
+                declined = await ask('What is the weather?' + suffix)
+                self.assertEqual(declined['retrieval'], 'out_of_scope')
+            model.compose.assert_not_awaited()
+            research.return_value = dict(report='Routing [MS1:P1]', passages=[dict(
+                ref='MS1:P1', title='Guide', url=dialogue.GUIDES['Virtual network routing'], quote='Official evidence')])
+            partial = await ask('Explain Azure routing. https://example.org/unavailable https://example.org/routing')
+            self.assertEqual(partial['unread_articles'], [1])
+            self.assertEqual(partial['cited'], ['web2', 'learn'])
+        self.assertEqual(research.await_count, 3)
+
+    def test_learn_article_locales(self):
+        from fde.articles import prepare_question
+
+        root = 'https://learn.microsoft.com'
+        paths = ['/azure/foundry/agents/' + suffix for suffix in (
+            'concepts/agents-networking-deep-dive', 'how-to/virtual-networks', 'how-to/tools/ai-search')]
+        question = 'Explain networking.\n' + '\n'.join(root + path for path in paths)
+        display, prompt, links = prepare_question(question)
+        self.assertEqual(links, tuple(root + '/en-us' + path for path in paths))
+        self.assertEqual(prompt, 'Explain networking.')
+        self.assertEqual(prepare_question(display)[2], links)
+        localized = root + '/fr-fr' + paths[0] + '?view=latest&tabs=python'
+        other = 'https://other.example/azure/test'
+        self.assertEqual(prepare_question(f'{localized}#intro {other}')[2], (localized, other))
+        self.assertEqual(prepare_question(root + paths[0])[1:], ('Summarize the linked material.', links[:1]))
+
+    async def test_article_redirects_revalidate_destinations(self):
+        from fde import articles
+
+        start = 'https://example.org/start'
+        with patch.object(articles.aiohttp, 'ClientSession') as session:
+            client = session.return_value.__aenter__.return_value
+            client.get = Mock(return_value=AsyncMock())
+            response = client.get.return_value.__aenter__.return_value
+            response.status = 302
+            for location in ('http://example.org/', 'https://127.0.0.1/', '/?sig=private', start):
+                response.headers = {'Location': location}
+                with self.assertRaises(articles.SourceError):
+                    await articles.read_article(start, 'Azure')
+                client.get.assert_called_once_with(start, allow_redirects=False)
+                client.get.reset_mock()
+            response.headers = {'Location': '/new?utm_source=mail'}
+            with self.assertRaises(articles.SourceError):
+                await articles.read_article(start, 'Azure')
+            self.assertEqual([call.args[0] for call in client.get.call_args_list], [start, 'https://example.org/new'])
+
     def test_article_destinations_and_limits(self):
         import socket
-        from fde.articles import SourceError, public_socket, split_articles
+        from fde.articles import ARTICLE_LIMIT, SourceError, public_socket, split_articles
 
         for address in ('127.0.0.1', '10.0.0.1', '169.254.169.254', '168.63.129.16', '100.64.0.1', '224.0.0.1'):
             with self.subTest(address=address), self.assertRaises(OSError):
                 public_socket((socket.AF_INET, socket.SOCK_STREAM, 6, '', (address, 443)))
         url = 'https://example.org/guide'
         self.assertEqual(split_articles(f'Azure: ({url}#intro) {url}.')[1], (url,))
-        urls = tuple(url+str(index) for index in range(4))
+        urls = tuple(url+str(index) for index in range(ARTICLE_LIMIT + 1))
         text, articles = split_articles('Azure: https://127.0.0.1/ https://example.org/?sig=private '
                                         'https://[bad/ https://user:pass@example.org/ '+' '.join(urls))
-        self.assertEqual((text, articles), ('Azure:', urls[:3]))
+        self.assertEqual((text, articles), ('Azure:', urls[:ARTICLE_LIMIT]))
         with self.assertRaises(SourceError):
             split_articles('https://127.0.0.1/')
 

@@ -156,7 +156,8 @@ Discounts, taxes and negotiated prices are never included. In diagrams, services
 - `FDE_FILE_SCAN_MODE=pilot` means uploads aren't scanned. Only use trusted files.
 - Downloaded answers and exported PDFs are ordinary files outside the app's access control.
 - Searches in other vendors' documentation contain only words from a [fixed list of public product terms](../fde/vendor_terms.txt), never the question itself. Turn a vendor off on the **Skills** page to stop its use.
-- You can add up to three public article links to a question. The website fetches them without your sign-in. Never paste private or signed links.
+- Automatic research reads up to eight distinct eligible public HTTPS links without your sign-in. Microsoft Learn links work without a language prefix. The website checks each redirect and reports pages it could not read, then continues with the remaining evidence. Never paste private or signed links.
+- Paste up to four PNG or JPEG screenshots (8 MiB total) into the question box with Cmd+V or Ctrl+V. Select a preview to remove it. Use public or synthetic images only. The gateway model processes the images, but the public researcher does not receive the image bytes. The originals are not saved in Knowledge or chat history. Descriptions in the answer follow normal history and tracing settings.
 
 ## Settings
 
